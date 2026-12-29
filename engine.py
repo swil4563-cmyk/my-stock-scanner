@@ -11,7 +11,7 @@ import yfinance as yf
 
 KST = timezone(timedelta(hours=9))
 SEC_HEADERS = {
-    "User-Agent": "USInstitutionalScannerPro/2.0 (personal-research-tool@example.com)",
+    "User-Agent": "USInstitutionalScannerPro/4.0 (personal-research-tool@example.com)",
     "Accept-Encoding": "gzip, deflate",
 }
 YAHOO_HEADERS = {
@@ -27,7 +27,7 @@ TIMEFRAME_CONFIG = {
     "5m":  {"period": "5d",  "interval": "5m",  "overlay": "VWAP",   "color": "#38bdf8", "is_daily": False},
     "15m": {"period": "1mo", "interval": "15m", "overlay": "VWAP",   "color": "#38bdf8", "is_daily": False},
     "1h":  {"period": "3mo", "interval": "60m", "overlay": "SMA 20", "color": "#f59e0b", "is_daily": False},
-    "1d":  {"period": "1y",  "interval": "1d",  "overlay": "SMA 20", "color": "#f59e0b", "is_daily": True},
+    "1d":  {"period": "2y",  "interval": "1d",  "overlay": "SMA 20", "color": "#f59e0b", "is_daily": True},
     "1mo": {"period": "max", "interval": "1mo", "overlay": "SMA 20", "color": "#f59e0b", "is_daily": True},
 }
 
@@ -72,7 +72,7 @@ PRESET_UNIVERSES = {
 _SEC_CIK_MAP: dict[str, str] = {}
 _SEC_CIK_LOADED_AT: float = 0.0
 _SEC_FORM4_CACHE: dict[str, tuple[float, dict]] = {}
-_SECTOR_CACHE: dict[str, tuple[float, dict]] = {}
+_INFO_CACHE: dict[str, tuple[float, dict]] = {}
 _ETF_RET_CACHE: dict[str, tuple[float, float]] = {}
 _SEC_LOCK = threading.Lock()
 _SEC_SEMAPHORE = threading.Semaphore(3)
@@ -84,6 +84,16 @@ def safe_float(val, default: float = 0.0) -> float:
         return default if (math.isnan(f) or math.isinf(f)) else f
     except Exception:
         return default
+
+
+def safe_opt_float(val) -> float | None:
+    if val is None:
+        return None
+    try:
+        f = float(val)
+        return None if (math.isnan(f) or math.isinf(f)) else f
+    except Exception:
+        return None
 
 
 def now_kst_str() -> str:
@@ -127,7 +137,7 @@ def fetch_market_regime() -> dict:
         "us10y_chg": 0.0,
         "spy_ret_20d": 0.0,
         "status": "NORMAL",
-        "regime_base_score": 7,
+        "regime_base_score": 5,
         "note": "정상 장세",
     }
 
@@ -150,14 +160,15 @@ def fetch_market_regime() -> dict:
     except Exception:
         pass
 
+    # 레짐 기본 최대 8점 + 섹터 동행 4점 = 총 12점
     score = 0
     vix = regime["vix"]
     if vix < 20.0:
-        score += 8
+        score += 6
         regime["status"] = "RISK_ON"
         regime["note"] = "안정 장세 (VIX 저변동)"
     elif vix < 28.0:
-        score += 4
+        score += 3
         regime["status"] = "CAUTION"
         regime["note"] = "경계 장세 (변동성 확대)"
     else:
@@ -166,7 +177,7 @@ def fetch_market_regime() -> dict:
         regime["note"] = "위험 장세 (VIX 28 이상 - 진입 보수적 접근)"
 
     if regime["us10y_chg"] < 0.15:
-        score += 3
+        score += 2
 
     regime["regime_base_score"] = score
     return regime
@@ -189,37 +200,101 @@ def get_etf_return_20d(etf_symbol: str) -> float | None:
     return None
 
 
-def get_stock_sector_alignment(symbol: str, tk: yf.Ticker, spy_ret_20d: float) -> dict:
-    """종목의 소속 섹터 ETF 강세(SPY 대비 초과수익) 여부 확인"""
+def get_cached_company_profile(symbol: str, tk: yf.Ticker) -> dict:
+    """종목의 섹터·기초 펀더멘털(매출성장/영업이익률/선행PER)·공매도비율 1회 조회 및 6시간 캐시"""
     now = time.time()
-    cached_meta = _SECTOR_CACHE.get(symbol)
-    if cached_meta and (now - cached_meta[0]) < 86400:
-        meta = cached_meta[1]
-    else:
-        sector_name = ""
-        industry_name = ""
-        try:
-            info = tk.info or {}
-            sector_name = str(info.get("sector") or "")
-            industry_name = str(info.get("industry") or "")
-        except Exception:
-            pass
-        etf = INDUSTRY_ETF_OVERRIDE.get(industry_name) or SECTOR_ETF_MAP.get(sector_name) or ""
-        meta = {"sector": sector_name, "etf": etf}
-        _SECTOR_CACHE[symbol] = (now, meta)
+    cached = _INFO_CACHE.get(symbol)
+    if cached and (now - cached[0]) < 21600:
+        return cached[1]
 
-    etf = meta["etf"]
-    if not etf:
-        return {"sector": meta["sector"], "etf": None, "etf_ret_20d": None, "aligned": False}
-
-    etf_ret = get_etf_return_20d(etf)
-    aligned = (etf_ret is not None) and (etf_ret >= spy_ret_20d)
-    return {
-        "sector": meta["sector"],
-        "etf": etf,
-        "etf_ret_20d": etf_ret,
-        "aligned": aligned,
+    meta = {
+        "sector": "",
+        "industry": "",
+        "etf": "",
+        "rev_growth_pct": None,
+        "op_margin_pct": None,
+        "forward_pe": None,
+        "short_float_pct": None,
     }
+    try:
+        info = tk.info or {}
+        sector_name = str(info.get("sector") or "")
+        industry_name = str(info.get("industry") or "")
+        etf = INDUSTRY_ETF_OVERRIDE.get(industry_name) or SECTOR_ETF_MAP.get(sector_name) or ""
+
+        rev_g = safe_opt_float(info.get("revenueGrowth"))
+        op_m = safe_opt_float(info.get("operatingMargins"))
+        fwd_pe = safe_opt_float(info.get("forwardPE"))
+        if fwd_pe is None:
+            fwd_pe = safe_opt_float(info.get("trailingPE"))
+
+        short_fl = safe_opt_float(info.get("shortPercentOfFloat"))
+        if short_fl is not None and short_fl <= 1.5:
+            short_fl_pct = round(short_fl * 100.0, 1)
+        elif short_fl is not None:
+            short_fl_pct = round(short_fl, 1)
+        else:
+            short_fl_pct = None
+
+        meta = {
+            "sector": sector_name,
+            "industry": industry_name,
+            "etf": etf,
+            "rev_growth_pct": round(rev_g * 100.0, 1) if rev_g is not None else None,
+            "op_margin_pct": round(op_m * 100.0, 1) if op_m is not None else None,
+            "forward_pe": round(fwd_pe, 1) if (fwd_pe is not None and 0 < fwd_pe < 500) else (round(fwd_pe, 1) if (fwd_pe is not None and fwd_pe < 0) else None),
+            "short_float_pct": short_fl_pct,
+        }
+    except Exception:
+        pass
+
+    _INFO_CACHE[symbol] = (now, meta)
+    return meta
+
+
+def evaluate_fundamentals(profile: dict) -> tuple[int, list[str], list[str], bool]:
+    """기초 펀더멘털 3종 채점 (최대 10점): 매출성장률(+4) · 영업이익률(+3) · 선행PER(+3)"""
+    score = 0
+    reasons = []
+    warnings = []
+
+    rev_g = profile.get("rev_growth_pct")
+    op_m = profile.get("op_margin_pct")
+    fwd_pe = profile.get("forward_pe")
+
+    if rev_g is not None:
+        if rev_g >= 10.0:
+            score += 4
+            reasons.append(f"매출 고성장 (+{rev_g:.1f}%)")
+        elif rev_g > 0:
+            score += 2
+        elif rev_g <= -5.0:
+            warnings.append(f"매출 역성장 ({rev_g:.1f}%)")
+
+    if op_m is not None:
+        if op_m >= 10.0:
+            score += 3
+            reasons.append(f"우수 영업이익률 ({op_m:.1f}%)")
+        elif op_m > 0:
+            score += 1
+        elif op_m < 0:
+            warnings.append(f"영업적자 기업 ({op_m:.1f}%)")
+
+    if fwd_pe is not None:
+        if 0 < fwd_pe <= 40.0:
+            score += 3
+        elif 40.0 < fwd_pe <= 70.0:
+            score += 1
+        elif fwd_pe < 0:
+            warnings.append("순이익 적자 (PER 음수)")
+        elif fwd_pe > 100.0:
+            warnings.append(f"고밸류 주의 (PER {fwd_pe:.0f})")
+
+    is_quality = (
+        (rev_g is not None and rev_g > 0)
+        and (op_m is not None and op_m > 0)
+    )
+    return score, reasons, warnings, is_quality
 
 
 def _load_sec_cik_map():
@@ -410,6 +485,77 @@ def check_earnings_blackout(tk: yf.Ticker, blackout_days: int = 3) -> dict:
     }
 
 
+def build_pullback_plan(
+    price: float,
+    ma20: float,
+    poc_price: float,
+    atr14: float,
+    equity: float,
+    risk_pct: float,
+) -> dict:
+    """POC(60일 매물대)와 20일 이동평균선 기반 보수적 눌림목 추천 진입가 및 새 손절가 산출"""
+    max_depth = max(atr14 * 2.8, price * 0.12)
+    min_valid = max(0.01, price - max_depth)
+    max_valid = price * 0.996
+
+    candidates = []
+    if min_valid <= ma20 <= max_valid:
+        candidates.append(("20일 이평선", ma20))
+    if min_valid <= poc_price <= max_valid:
+        candidates.append(("60일 매물대(POC)", poc_price))
+
+    if len(candidates) == 2:
+        if abs(ma20 - poc_price) <= max(atr14 * 0.6, price * 0.02):
+            pb_entry = round((ma20 + poc_price) / 2.0, 2)
+            basis = "POC·20일선 겹침 지지"
+            strength = "STRONG"
+        else:
+            best_label, best_val = max(candidates, key=lambda x: x[1])
+            pb_entry = round(best_val, 2)
+            basis = best_label
+            strength = "GOOD"
+    elif len(candidates) == 1:
+        basis, val = candidates[0]
+        pb_entry = round(val, 2)
+        strength = "GOOD"
+    else:
+        pb_dist = min(max(atr14 * 0.85, price * 0.02), price * 0.08)
+        pb_entry = round(max(0.01, price - pb_dist), 2)
+        if price < ma20 and price < poc_price:
+            basis = "지지선 하회 (반등 확인 후 분할)"
+            strength = "CAUTION"
+        else:
+            basis = "단기 변동성 눌림 (-0.85 ATR)"
+            strength = "NORMAL"
+
+    pb_stop_dist = max(atr14 * 1.2, pb_entry * 0.015)
+    pb_stop_loss = round(max(0.01, pb_entry - pb_stop_dist), 2)
+    pb_tp1 = round(pb_entry + pb_stop_dist * 1.0, 2)
+    pb_tp2 = round(pb_entry + pb_stop_dist * 2.5, 2)
+
+    risk_usd = equity * (risk_pct / 100.0)
+    raw_qty = int(risk_usd // pb_stop_dist) if pb_stop_dist > 0 else 1
+    max_affordable_qty = int(equity // pb_entry) if pb_entry > 0 else 0
+    pb_qty = max(0, min(raw_qty, max_affordable_qty))
+
+    discount_pct = round(((pb_entry / price) - 1) * 100, 1) if price > 0 else 0.0
+    near_zone = abs(discount_pct) <= 3.0
+
+    return {
+        "entry": pb_entry,
+        "discount_pct": discount_pct,
+        "basis": basis,
+        "strength": strength,
+        "near_zone": near_zone,
+        "stop_loss": pb_stop_loss,
+        "tp1": pb_tp1,
+        "tp2": pb_tp2,
+        "qty": pb_qty,
+        "est_amount": round(pb_qty * pb_entry, 2),
+        "risk_usd": round(pb_qty * pb_stop_dist, 2),
+    }
+
+
 def detect_ttm_squeeze_and_poc(df_daily: pd.DataFrame, fallback_price: float) -> dict:
     """TTM 변동성 스퀴즈(BB < KC) + 최근 60거래일 매물대 중심(Volume Profile POC)"""
     close = df_daily["Close"]
@@ -542,7 +688,8 @@ def analyze_single_stock(
 
     try:
         tk = yf.Ticker(symbol)
-        df_daily = tk.history(period="4mo", interval="1d")
+        # 50일·200일 이동평균선 및 52주 신고가 산출을 위해 1년 이상 일봉 조회
+        df_daily = tk.history(period="18mo", interval="1d")
         if df_daily is None or len(df_daily) < 25:
             return None
 
@@ -557,19 +704,34 @@ def analyze_single_stock(
 
         reasons = []
         warnings = []
+        # 총점 100점 체계: 레짐(12) + 수급(23) + 추세퀀트(30) + 옵션(12) + 실적체력(10) + 이벤트(13) = 100
         breakdown = {
-            "regime": regime["regime_base_score"],
-            "micro": 0,
-            "quant": 0,
-            "options": 0,
-            "news": 0,
+            "regime": regime["regime_base_score"],  # 최대 12 (기본8 + 섹터4)
+            "micro": 0,                             # 최대 23 (VWAP9 + RVOL7 + POC7)
+            "quant": 0,                             # 최대 30 (정배열8 + RS6 + Z6 + 스퀴즈6 + 52주4)
+            "options": 0,                           # 최대 12 (C/P8 + UOA4)
+            "fund": 0,                              # 최대 10 (매출4 + 이익률3 + 선행PER3)
+            "news": 0,                              # 최대 13 (어닝4 + 뉴스6 + SEC3)
         }
 
-        sector_info = get_stock_sector_alignment(symbol, tk, regime["spy_ret_20d"])
-        if sector_info["aligned"]:
+        # 1회 info 조회로 섹터 + 펀더멘털 + 공매도비율 모두 획득
+        profile = get_cached_company_profile(symbol, tk)
+        etf_sym = profile.get("etf") or ""
+        etf_ret = get_etf_return_20d(etf_sym) if etf_sym else None
+        sector_aligned = (etf_ret is not None) and (etf_ret >= regime["spy_ret_20d"])
+        sector_info = {
+            "sector": profile.get("sector", ""),
+            "etf": etf_sym or None,
+            "etf_ret_20d": etf_ret,
+            "aligned": sector_aligned,
+        }
+        if sector_aligned:
             breakdown["regime"] += 4
-            reasons.append(f"섹터 동행 강세 ({sector_info['etf']} {sector_info['etf_ret_20d']:+.1f}%)")
+            reasons.append(f"섹터 동행 강세 ({etf_sym} {etf_ret:+.1f}%)")
 
+        # ---------------------------------------------------------
+        # [조건 2] 수급·미시구조: 5분봉 VWAP + 장외 갭 + RVOL + 60일 POC (23점)
+        # ---------------------------------------------------------
         vwap_val = price
         ext_price = None
         ext_gap_pct = 0.0
@@ -579,11 +741,7 @@ def analyze_single_stock(
             df_5m = tk.history(period="5d", interval="5m", prepost=True)
             if df_5m is not None and not df_5m.empty:
                 df_5m = df_5m.sort_index()
-                if df_5m.index.tz is not None:
-                    df_et = df_5m.tz_convert("America/New_York")
-                else:
-                    df_et = df_5m
-
+                df_et = df_5m.tz_convert("America/New_York") if df_5m.index.tz is not None else df_5m
                 last_ts = df_et.index[-1]
                 last_date = last_ts.date()
                 day_df = df_et[df_et.index.date == last_date]
@@ -633,7 +791,7 @@ def analyze_single_stock(
 
         above_vwap = bool(price >= vwap_val)
         if above_vwap:
-            breakdown["micro"] += 10
+            breakdown["micro"] += 9
             reasons.append(f"VWAP 상회 (${vwap_val:.2f})")
         else:
             warnings.append(f"VWAP 하회 (${vwap_val:.2f})")
@@ -642,10 +800,10 @@ def analyze_single_stock(
         curr_vol = safe_float(vol_s.iloc[-1], 0.0)
         rvol = round(curr_vol / avg_vol_20, 2) if avg_vol_20 > 0 else 0.0
         if rvol >= 1.5:
-            breakdown["micro"] += 8
+            breakdown["micro"] += 7
             reasons.append(f"기관 거래량 유입 (RVOL {rvol}x)")
         elif rvol >= 1.1:
-            breakdown["micro"] += 4
+            breakdown["micro"] += 3
             reasons.append(f"평균 이상 거래량 (RVOL {rvol}x)")
 
         sq_poc = detect_ttm_squeeze_and_poc(df_daily, price)
@@ -656,30 +814,83 @@ def analyze_single_stock(
         else:
             warnings.append(f"상단 매물대 저항 (POC ${poc_price:.2f})")
 
+        # ---------------------------------------------------------
+        # [조건 3] 추세·퀀트: 50·200일선 정배열 + RS알파 + Z + 스퀴즈 + 52주 고점 (30점)
+        # ---------------------------------------------------------
+        ma20 = safe_float(close_s.rolling(20).mean().iloc[-1], price)
+        ma50 = safe_float(close_s.rolling(50).mean().iloc[-1], 0.0) if len(close_s) >= 50 else None
+        ma200 = safe_float(close_s.rolling(200).mean().iloc[-1], 0.0) if len(close_s) >= 200 else None
+
+        perfect_alignment = False
+        ma_trend_label = "데이터 부족"
+        if ma50 and ma200:
+            if price > ma50 > ma200:
+                perfect_alignment = True
+                ma_trend_label = "정배열 상승"
+                breakdown["quant"] += 8
+                reasons.append("50·200일선 정배열 상승 추세")
+            elif price > ma200:
+                ma_trend_label = "200일선 상회"
+                breakdown["quant"] += 4
+            elif price < ma50 < ma200:
+                ma_trend_label = "역배열 하락"
+                warnings.append("50·200일선 역배열 하락 추세")
+            else:
+                ma_trend_label = "200일선 하회"
+                warnings.append("200일선 아래 (장기 추세 약세)")
+        elif ma50:
+            if price > ma50:
+                ma_trend_label = "50일선 상회"
+                breakdown["quant"] += 4
+            else:
+                ma_trend_label = "50일선 하회"
+
         ret_20d = round(((close_s.iloc[-1] / close_s.iloc[-21]) - 1) * 100, 2)
         rs_alpha = round(ret_20d - regime["spy_ret_20d"], 2)
         if rs_alpha >= 2.0:
-            breakdown["quant"] += 9
+            breakdown["quant"] += 6
             reasons.append(f"SPY 대비 주도주 알파 (+{rs_alpha}%)")
         elif rs_alpha > 0:
-            breakdown["quant"] += 4
+            breakdown["quant"] += 3
 
-        ma20 = safe_float(close_s.rolling(20).mean().iloc[-1], price)
         std20 = safe_float(close_s.rolling(20).std().iloc[-1], 0.0)
         z_score = round((price - ma20) / std20, 2) if std20 > 0 else 0.0
         if 0.0 <= z_score <= 2.2:
-            breakdown["quant"] += 8
+            breakdown["quant"] += 6
             reasons.append(f"건전 추세 구간 (Z {z_score})")
         elif z_score > 2.2:
             warnings.append(f"단기 과열 구간 (Z {z_score})")
 
         if sq_poc["squeeze_state"] == "FIRED_UP":
-            breakdown["quant"] += 8
+            breakdown["quant"] += 6
             reasons.append("TTM 변동성 스퀴즈 상방 돌파")
         elif sq_poc["squeeze_state"] == "SQUEEZE_ON":
-            breakdown["quant"] += 4
+            breakdown["quant"] += 3
             reasons.append("TTM 변동성 스퀴즈 압축 중")
 
+        # 52주(252거래일) 신고가 대비 위치
+        high_52w = safe_float(high_s.tail(252).max(), price)
+        pct_from_52w_high = round(((price / high_52w) - 1) * 100, 1) if high_52w > 0 else 0.0
+        near_52w_high = pct_from_52w_high >= -15.0
+        if pct_from_52w_high >= -15.0:
+            breakdown["quant"] += 4
+            reasons.append(f"52주 신고가 근접 ({pct_from_52w_high:+.1f}%)")
+        elif pct_from_52w_high >= -25.0:
+            breakdown["quant"] += 2
+        elif pct_from_52w_high <= -40.0:
+            warnings.append(f"52주 고점 대비 {pct_from_52w_high:.1f}% (상단 매물 부담)")
+
+        # 공매도 비율 & 숏스퀴즈 포착
+        short_float_pct = profile.get("short_float_pct")
+        short_squeeze_candidate = False
+        if short_float_pct is not None and short_float_pct >= 15.0:
+            if sq_poc["squeeze_state"] in ("FIRED_UP", "SQUEEZE_ON") or rvol >= 1.5:
+                short_squeeze_candidate = True
+                reasons.append(f"💥 숏스퀴즈 잠재력 (공매도 {short_float_pct:.1f}%)")
+
+        # ---------------------------------------------------------
+        # [조건 4] 옵션 수급·변동성: 최근월물 C/P 비율 & UOA (12점)
+        # ---------------------------------------------------------
         cp_ratio = None
         has_uoa = False
         try:
@@ -691,10 +902,10 @@ def analyze_single_stock(
                 if put_vol > 0:
                     cp_ratio = round(call_vol / put_vol, 2)
                     if cp_ratio >= 1.3:
-                        breakdown["options"] += 10
+                        breakdown["options"] += 8
                         reasons.append(f"콜 옵션 우위 (C/P {cp_ratio})")
                     elif cp_ratio >= 1.0:
-                        breakdown["options"] += 5
+                        breakdown["options"] += 4
 
                 uoa_calls = chain.calls[
                     (chain.calls["volume"].fillna(0) > chain.calls["openInterest"].fillna(0))
@@ -702,11 +913,22 @@ def analyze_single_stock(
                 ]
                 if not uoa_calls.empty:
                     has_uoa = True
-                    breakdown["options"] += 5
+                    breakdown["options"] += 4
                     reasons.append(f"이상 콜수급 포착 ({len(uoa_calls)}개 행사가)")
         except Exception:
             pass
 
+        # ---------------------------------------------------------
+        # [조건 5] 기업 체력(기초 펀더멘털 3종) (10점)
+        # ---------------------------------------------------------
+        fund_score, fund_reasons, fund_warnings, is_quality_fund = evaluate_fundamentals(profile)
+        breakdown["fund"] = fund_score
+        reasons.extend(fund_reasons)
+        warnings.extend(fund_warnings)
+
+        # ---------------------------------------------------------
+        # [조건 6] 이벤트·어닝 블랙아웃·뉴스·SEC Form 4 내부자매수 (13점)
+        # ---------------------------------------------------------
         earnings_info = check_earnings_blackout(tk, blackout_days=3)
         headlines = _extract_news_headlines(tk)
         bad_hits = [
@@ -724,15 +946,15 @@ def analyze_single_stock(
             breakdown["news"] = 0
             warnings.insert(0, f"⛔ {earnings_info['msg']} (신규 진입 차단)")
         else:
-            breakdown["news"] += 5
+            breakdown["news"] += 4
             if bad_hits:
                 warnings.append("악재 키워드 뉴스 감지")
             else:
-                breakdown["news"] += 10
+                breakdown["news"] += 6
                 if headlines:
                     reasons.append("뉴스·어닝 안전 필터 통과")
             if sec_info["has_insider_buy"]:
-                breakdown["news"] += 5
+                breakdown["news"] += 3
                 reasons.insert(0, f"🏛 SEC 내부자 장내매수 ({sec_info['summary']})")
 
         corr_warn = compute_max_correlation(symbol, close_s, held_returns_df)
@@ -748,6 +970,7 @@ def analyze_single_stock(
         if earnings_info["is_blackout"]:
             total_score = min(total_score, 55)
 
+        # ATR 기반 포지션 사이징 + 3단계 출구 전략 + 눌림목 진입 시나리오
         tr = pd.concat([
             high_s - low_s,
             (high_s - close_s.shift(1)).abs(),
@@ -768,6 +991,15 @@ def analyze_single_stock(
         rec_qty = max(0, min(raw_qty, max_affordable_qty))
         est_amount = round(rec_qty * price, 2)
 
+        pullback_plan = build_pullback_plan(
+            price=price,
+            ma20=ma20,
+            poc_price=poc_price,
+            atr14=atr14,
+            equity=equity,
+            risk_pct=risk_pct,
+        )
+
         return {
             "ticker": symbol,
             "price": round(price, 2),
@@ -783,6 +1015,13 @@ def analyze_single_stock(
                 "price": ext_price,
                 "gap_pct": ext_gap_pct,
             },
+            "fundamentals": {
+                "rev_growth_pct": profile.get("rev_growth_pct"),
+                "op_margin_pct": profile.get("op_margin_pct"),
+                "forward_pe": profile.get("forward_pe"),
+                "short_float_pct": short_float_pct,
+                "is_quality": is_quality_fund,
+            },
             "flags": {
                 "above_vwap": above_vwap,
                 "rvol_surge": rvol >= 1.5,
@@ -790,14 +1029,26 @@ def analyze_single_stock(
                 "squeeze_active": sq_poc["squeeze_state"] in ("FIRED_UP", "SQUEEZE_ON"),
                 "call_dominant": (cp_ratio is not None and cp_ratio >= 1.3),
                 "has_uoa": has_uoa,
-                "sector_aligned": sector_info["aligned"],
+                "sector_aligned": sector_aligned,
                 "insider_buy": sec_info["has_insider_buy"],
                 "gap_up": ext_gap_pct >= 2.0,
+                "near_pullback": pullback_plan["near_zone"],
+                "ma_aligned": perfect_alignment,
+                "quality_fund": is_quality_fund,
+                "near_52w_high": near_52w_high,
+                "high_short": (short_float_pct is not None and short_float_pct >= 15.0),
+                "short_squeeze_candidate": short_squeeze_candidate,
             },
             "breakdown": breakdown,
             "metrics": {
                 "vwap": round(vwap_val, 2),
                 "poc": poc_price,
+                "ma20": round(ma20, 2),
+                "ma50": round(ma50, 2) if ma50 else None,
+                "ma200": round(ma200, 2) if ma200 else None,
+                "ma_trend": ma_trend_label,
+                "high_52w": round(high_52w, 2),
+                "pct_from_52w_high": pct_from_52w_high,
                 "rvol": rvol,
                 "rs_alpha": rs_alpha,
                 "z_score": z_score,
@@ -805,6 +1056,7 @@ def analyze_single_stock(
                 "cp_ratio": cp_ratio,
                 "atr14": round(atr14, 2),
             },
+            "pullback_plan": pullback_plan,
             "trade_plan": {
                 "qty": rec_qty,
                 "half_qty": max(1, rec_qty // 2) if rec_qty > 0 else 0,
@@ -907,7 +1159,7 @@ def fetch_latest_prices(tickers: list[str]) -> dict[str, float]:
 
 
 def fetch_chart_data(symbol: str, interval: str = "5m") -> dict:
-    """타임프레임(5m/15m/1h/1d)에 맞춰 캔들과 VWAP 또는 SMA 20 시계열 생성"""
+    """타임프레임(5m/15m/1h/1d/1mo)에 맞춰 캔들과 VWAP / SMA 20 + 일봉·월봉 SMA 50/200 생성"""
     symbol = symbol.strip().upper()
     cfg = TIMEFRAME_CONFIG.get(interval, TIMEFRAME_CONFIG["5m"])
 
@@ -923,6 +1175,8 @@ def fetch_chart_data(symbol: str, interval: str = "5m") -> dict:
             "overlay_color": cfg["color"],
             "candles": [],
             "overlay": [],
+            "sma50": [],
+            "sma200": [],
             "volumes": [],
         }
 
@@ -939,8 +1193,15 @@ def fetch_chart_data(symbol: str, interval: str = "5m") -> dict:
     else:
         df["overlay_val"] = df["Close"].rolling(20).mean()
 
+    include_long_mas = interval in ("1d", "1mo")
+    if include_long_mas:
+        df["sma50"] = df["Close"].rolling(50).mean()
+        df["sma200"] = df["Close"].rolling(200).mean()
+
     candles = []
     overlay_line = []
+    sma50_line = []
+    sma200_line = []
     volumes = []
     seen_times = set()
 
@@ -970,6 +1231,16 @@ def fetch_chart_data(symbol: str, interval: str = "5m") -> dict:
             if ov > 0:
                 overlay_line.append({"time": time_val, "value": ov})
 
+        if include_long_mas:
+            if pd.notna(row["sma50"]):
+                v50 = round(safe_float(row["sma50"]), 2)
+                if v50 > 0:
+                    sma50_line.append({"time": time_val, "value": v50})
+            if pd.notna(row["sma200"]):
+                v200 = round(safe_float(row["sma200"]), 2)
+                if v200 > 0:
+                    sma200_line.append({"time": time_val, "value": v200})
+
     return {
         "ticker": symbol,
         "interval": interval,
@@ -978,5 +1249,7 @@ def fetch_chart_data(symbol: str, interval: str = "5m") -> dict:
         "overlay_color": cfg["color"],
         "candles": candles,
         "overlay": overlay_line,
+        "sma50": sma50_line,
+        "sma200": sma200_line,
         "volumes": volumes,
     }

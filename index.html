@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
-  <title>US Institutional Terminal Ultimate</title>
+  <title>US Institutional Terminal v4 Final</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
 </head>
@@ -14,9 +14,9 @@
     <header class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
       <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
-          <h1 class="text-lg sm:text-xl font-bold tracking-tight text-white">US Institutional Terminal Ultimate</h1>
+          <h1 class="text-lg sm:text-xl font-bold tracking-tight text-white">US Institutional Terminal v4 Final</h1>
           <p class="text-[11px] sm:text-xs text-slate-400 mt-0.5">
-            조건검색기 · SEC 내부자매수 · 프리마켓 갭 · 상관계수 경보 · 매매일지 올인원
+            50·200 정배열 · 실적 펀더멘털 · 52주 신고가 · 공매도 · 눌림목 진입 · 매매일지 최종 완성판
           </p>
         </div>
         <div class="inline-flex bg-slate-950 p-1 rounded-xl border border-slate-800 self-start">
@@ -131,6 +131,11 @@
             <label class="filter-chip"><input type="checkbox" id="fltSector" onchange="saveSettings(); renderFilteredResults();" class="accent-emerald-500 mr-1" />섹터 강세</label>
             <label class="filter-chip"><input type="checkbox" id="fltInsider" onchange="saveSettings(); renderFilteredResults();" class="accent-emerald-500 mr-1" />🏛 SEC 내부자매수</label>
             <label class="filter-chip"><input type="checkbox" id="fltGap" onchange="saveSettings(); renderFilteredResults();" class="accent-emerald-500 mr-1" />🌅 갭상승 +2%↑</label>
+            <label class="filter-chip"><input type="checkbox" id="fltNearPb" onchange="saveSettings(); renderFilteredResults();" class="accent-cyan-400 mr-1" />🎯 눌림목 근접(3%↓)</label>
+            <label class="filter-chip"><input type="checkbox" id="fltAligned" onchange="saveSettings(); renderFilteredResults();" class="accent-blue-400 mr-1" />📈 50·200 정배열</label>
+            <label class="filter-chip"><input type="checkbox" id="fltFund" onchange="saveSettings(); renderFilteredResults();" class="accent-emerald-500 mr-1" />💎 우량 실적</label>
+            <label class="filter-chip"><input type="checkbox" id="fltHigh52" onchange="saveSettings(); renderFilteredResults();" class="accent-amber-400 mr-1" />🏔 52주고점 근접</label>
+            <label class="filter-chip"><input type="checkbox" id="fltShort" onchange="saveSettings(); renderFilteredResults();" class="accent-pink-400 mr-1" />💥 공매도 15%↑</label>
           </div>
         </div>
 
@@ -173,7 +178,7 @@
                 <th class="p-3">종목 (클릭해 차트)</th>
                 <th class="p-3 text-right">현재가 / 장외</th>
                 <th class="p-3 text-center">점수</th>
-                <th class="p-3">5대 조건 (레짐15/수급25/퀀트25/옵션15/이벤트20)</th>
+                <th class="p-3">6대 축 (레짐12/수급23/추세30/옵션12/실적10/이벤트13)</th>
                 <th class="p-3 text-right">추천 수량</th>
                 <th class="p-3 text-right">손절(SL) / 트레일링</th>
                 <th class="p-3 text-right">1차(+1R) / 최종(+2.5R)</th>
@@ -308,10 +313,42 @@
         </div>
       </div>
 
+      <!-- 눌림목 추천 진입 시나리오 바 -->
+      <div class="px-4 py-2 bg-cyan-950/30 border-b border-cyan-500/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="font-bold text-cyan-300">🎯 눌림목 추천 진입</span>
+          <span id="modalPbEntry" class="font-mono font-bold text-cyan-100">-</span>
+          <span id="modalPbBasis" class="text-[11px] bg-cyan-900/60 text-cyan-200 px-2 py-0.5 rounded">-</span>
+        </div>
+        <div class="flex flex-wrap items-center gap-3 font-mono text-[11px]">
+          <span class="text-slate-200">수량 <strong id="modalPbQty">-</strong></span>
+          <span class="text-rose-300">새 손절 <strong id="modalPbSL">-</strong></span>
+          <span class="text-amber-300">1차(+1R) <strong id="modalPbTP1">-</strong></span>
+          <span class="text-emerald-300">최종 <strong id="modalPbTP2">-</strong></span>
+        </div>
+      </div>
+
+      <!-- 기업 체력 · 장기 추세 · 52주 고점 · 공매도 요약 바 -->
+      <div class="px-4 py-1.5 bg-slate-900/90 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-300">
+        <div class="flex flex-wrap items-center gap-3">
+          <span>추세: <strong id="modalMaTrend" class="text-blue-300">-</strong></span>
+          <span>52주고점: <strong id="modalHigh52" class="text-amber-300">-</strong></span>
+          <span>공매도: <strong id="modalShortFloat" class="text-pink-300">-</strong></span>
+        </div>
+        <div class="flex flex-wrap items-center gap-3">
+          <span>매출성장 <strong id="modalRevG">-</strong></span>
+          <span>영업이익률 <strong id="modalOpm">-</strong></span>
+          <span>선행PER <strong id="modalFwdPe">-</strong></span>
+        </div>
+      </div>
+
       <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-slate-950/60 border-b border-slate-800 text-[11px] text-slate-400">
         <div class="flex flex-wrap items-center gap-3">
           <span class="flex items-center gap-1"><span id="overlayLegendSwatch" class="w-3 h-0.5 bg-sky-400 inline-block"></span><span id="overlayLegendText">VWAP</span></span>
+          <span id="sma50Legend" class="hidden items-center gap-1"><span class="w-3 h-0.5 bg-blue-400 inline-block"></span>SMA50</span>
+          <span id="sma200Legend" class="hidden items-center gap-1"><span class="w-3 h-0.5 bg-pink-500 inline-block"></span>SMA200</span>
           <span class="flex items-center gap-1"><span class="w-3 h-0.5 bg-purple-400 inline-block"></span>POC</span>
+          <span class="flex items-center gap-1"><span class="w-3 h-0.5 border-t-2 border-dashed border-cyan-400 inline-block"></span>눌림진입</span>
           <span class="flex items-center gap-1"><span class="w-3 h-0.5 border-t-2 border-dashed border-amber-400 inline-block"></span>TP1</span>
           <span class="flex items-center gap-1"><span class="w-3 h-0.5 border-t-2 border-dashed border-emerald-400 inline-block"></span>TP2</span>
           <span class="flex items-center gap-1"><span class="w-3 h-0.5 border-t-2 border-dashed border-rose-400 inline-block"></span>SL</span>
@@ -405,6 +442,11 @@
           sector: document.getElementById("fltSector").checked,
           insider: document.getElementById("fltInsider").checked,
           gap: document.getElementById("fltGap").checked,
+          nearPb: document.getElementById("fltNearPb").checked,
+          aligned: document.getElementById("fltAligned").checked,
+          fund: document.getElementById("fltFund").checked,
+          high52: document.getElementById("fltHigh52").checked,
+          shortHigh: document.getElementById("fltShort").checked,
         }
       };
       try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch (e) {}
@@ -438,6 +480,11 @@
           document.getElementById("fltSector").checked = Boolean(s.filters.sector);
           document.getElementById("fltInsider").checked = Boolean(s.filters.insider);
           document.getElementById("fltGap").checked = Boolean(s.filters.gap);
+          document.getElementById("fltNearPb").checked = Boolean(s.filters.nearPb);
+          document.getElementById("fltAligned").checked = Boolean(s.filters.aligned);
+          document.getElementById("fltFund").checked = Boolean(s.filters.fund);
+          document.getElementById("fltHigh52").checked = Boolean(s.filters.high52);
+          document.getElementById("fltShort").checked = Boolean(s.filters.shortHigh);
         }
       } catch (e) {}
       updateModeButtons(activeMode);
@@ -461,7 +508,7 @@
 
     function resetFilters() {
       document.getElementById("minScoreFilter").value = "0";
-      ["fltNoBlackout","fltVwap","fltRvol","fltPoc","fltSqueeze","fltOptions","fltSector","fltInsider","fltGap"]
+      ["fltNoBlackout","fltVwap","fltRvol","fltPoc","fltSqueeze","fltOptions","fltSector","fltInsider","fltGap","fltNearPb","fltAligned","fltFund","fltHigh52","fltShort"]
         .forEach(id => { document.getElementById(id).checked = false; });
       saveSettings();
       renderFilteredResults();
@@ -597,6 +644,11 @@
       const fSector = document.getElementById("fltSector").checked;
       const fInsider = document.getElementById("fltInsider").checked;
       const fGap = document.getElementById("fltGap").checked;
+      const fNearPb = document.getElementById("fltNearPb").checked;
+      const fAligned = document.getElementById("fltAligned").checked;
+      const fFund = document.getElementById("fltFund").checked;
+      const fHigh52 = document.getElementById("fltHigh52").checked;
+      const fShort = document.getElementById("fltShort").checked;
 
       return results.filter(item => {
         const fl = item.flags || {};
@@ -610,6 +662,11 @@
         if (fSector && !fl.sector_aligned) return false;
         if (fInsider && !fl.insider_buy) return false;
         if (fGap && !fl.gap_up) return false;
+        if (fNearPb && !fl.near_pullback) return false;
+        if (fAligned && !fl.ma_aligned) return false;
+        if (fFund && !fl.quality_fund) return false;
+        if (fHigh52 && !fl.near_52w_high) return false;
+        if (fShort && !fl.high_short) return false;
         return true;
       });
     }
@@ -634,6 +691,14 @@
         badges.push(`<span class="text-[10px] border px-1.5 py-0.5 rounded ${cls}">🌅 프리 ${ext.gap_pct > 0 ? '+' : ''}${ext.gap_pct}%</span>`);
       } else if (ext.session === "POST" && Math.abs(ext.gap_pct) >= 1.5) {
         badges.push(`<span class="text-[10px] bg-slate-800 text-slate-300 border border-slate-600 px-1.5 py-0.5 rounded">🌙 장외 ${ext.gap_pct > 0 ? '+' : ''}${ext.gap_pct}%</span>`);
+      }
+      if (item.flags && item.flags.ma_aligned) {
+        badges.push(`<span class="text-[10px] bg-blue-500/20 text-blue-300 border border-blue-500/40 px-1.5 py-0.5 rounded">📈 50·200정배열</span>`);
+      }
+      if (item.flags && item.flags.short_squeeze_candidate) {
+        badges.push(`<span class="text-[10px] bg-pink-500/25 text-pink-200 border border-pink-400/50 px-1.5 py-0.5 rounded font-semibold">💥 숏스퀴즈(${item.fundamentals.short_float_pct}%)</span>`);
+      } else if (item.fundamentals && item.fundamentals.short_float_pct !== null && item.fundamentals.short_float_pct >= 15) {
+        badges.push(`<span class="text-[10px] bg-pink-950/70 text-pink-300 border border-pink-700/50 px-1.5 py-0.5 rounded">공매도 ${item.fundamentals.short_float_pct}%</span>`);
       }
       if (item.correlation) {
         badges.push(`<span class="text-[10px] bg-orange-500/20 text-orange-300 border border-orange-500/40 px-1.5 py-0.5 rounded">🔗 ${item.correlation.ticker} 상관 ${item.correlation.corr}</span>`);
@@ -668,6 +733,12 @@
         const b = item.breakdown;
         const m = item.metrics;
         const tp = item.trade_plan;
+        const pb = item.pullback_plan;
+        const fd = item.fundamentals || {};
+        const revTxt = fd.rev_growth_pct !== null && fd.rev_growth_pct !== undefined ? `${fd.rev_growth_pct >= 0 ? '+' : ''}${fd.rev_growth_pct}%` : "N/A";
+        const opmTxt = fd.op_margin_pct !== null && fd.op_margin_pct !== undefined ? `${fd.op_margin_pct}%` : "N/A";
+        const peTxt = fd.forward_pe !== null && fd.forward_pe !== undefined ? `${fd.forward_pe}x` : "N/A";
+        const sfTxt = fd.short_float_pct !== null && fd.short_float_pct !== undefined ? `${fd.short_float_pct}%` : "N/A";
         const badgesHtml = buildBadgesHtml(item);
 
         const reasonHtml = item.reasons.map(x =>
@@ -709,7 +780,7 @@
 
           <div class="grid grid-cols-4 gap-1.5 bg-slate-950/90 border border-slate-800 rounded-xl p-2 text-center font-mono">
             <div>
-              <div class="text-[10px] text-slate-400 font-sans">추천수량</div>
+              <div class="text-[10px] text-slate-400 font-sans">현재가 수량</div>
               <div class="text-xs font-bold text-white">${tp.qty}주</div>
             </div>
             <div>
@@ -723,6 +794,42 @@
             <div>
               <div class="text-[10px] text-emerald-400 font-sans">최종(+2.5R)</div>
               <div class="text-xs font-bold text-emerald-400">$${tp.take_profit.toFixed(2)}</div>
+            </div>
+          </div>
+
+          <!-- 눌림목 추천 진입가 전용 박스 -->
+          <div class="bg-cyan-950/35 border border-cyan-500/35 rounded-xl px-2.5 py-2 flex items-center justify-between gap-2 text-xs">
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5">
+                <span class="text-cyan-300 font-bold">🎯 눌림목 진입</span>
+                <span class="font-mono font-bold text-cyan-200">$${pb.entry.toFixed(2)}</span>
+                <span class="font-mono text-[11px] text-cyan-400">(${pb.discount_pct}%)</span>
+              </div>
+              <div class="text-[10px] text-slate-300 truncate mt-0.5">근거: ${escapeHtml(pb.basis)} · 20일선 $${m.ma20}</div>
+            </div>
+            <div class="text-right font-mono shrink-0">
+              <div class="text-[11px] text-white font-semibold">${pb.qty}주</div>
+              <div class="text-[10px] text-rose-300">새 SL $${pb.stop_loss.toFixed(2)}</div>
+            </div>
+          </div>
+
+          <!-- 장기추세 · 기초실적 · 52주고점 · 공매도 요약 바 -->
+          <div class="grid grid-cols-4 gap-1 bg-slate-950/60 border border-slate-800/80 rounded-lg px-2 py-1.5 text-center font-mono text-[10px]">
+            <div>
+              <div class="text-slate-500 font-sans">매출성장</div>
+              <div class="${(fd.rev_growth_pct ?? 0) >= 0 ? 'text-emerald-300' : 'text-rose-300'} font-semibold">${revTxt}</div>
+            </div>
+            <div>
+              <div class="text-slate-500 font-sans">이익률/PER</div>
+              <div class="text-slate-200 font-semibold">${opmTxt} · ${peTxt}</div>
+            </div>
+            <div>
+              <div class="text-slate-500 font-sans">52주고점대비</div>
+              <div class="${m.pct_from_52w_high >= -15 ? 'text-amber-300' : 'text-slate-300'} font-semibold">${m.pct_from_52w_high}%</div>
+            </div>
+            <div>
+              <div class="text-slate-500 font-sans">공매도비율</div>
+              <div class="${(fd.short_float_pct ?? 0) >= 15 ? 'text-pink-300 font-bold' : 'text-slate-300'}">${sfTxt}</div>
             </div>
           </div>
 
@@ -772,19 +879,21 @@
           </td>
           <td class="p-3 font-mono text-xs text-slate-300">
             <div class="flex flex-wrap gap-1">
-              <span class="bg-slate-800 px-1.5 py-0.5 rounded">레짐 ${b.regime}/15</span>
-              <span class="bg-slate-800 px-1.5 py-0.5 rounded">수급 ${b.micro}/25</span>
-              <span class="bg-slate-800 px-1.5 py-0.5 rounded">퀀트 ${b.quant}/25</span>
-              <span class="bg-slate-800 px-1.5 py-0.5 rounded">옵션 ${b.options}/15</span>
-              <span class="bg-slate-800 px-1.5 py-0.5 rounded">이벤트 ${b.news}/20</span>
+              <span class="bg-slate-800 px-1.5 py-0.5 rounded">레짐 ${b.regime}/12</span>
+              <span class="bg-slate-800 px-1.5 py-0.5 rounded">수급 ${b.micro}/23</span>
+              <span class="bg-slate-800 px-1.5 py-0.5 rounded">추세 ${b.quant}/30</span>
+              <span class="bg-slate-800 px-1.5 py-0.5 rounded">옵션 ${b.options}/12</span>
+              <span class="bg-slate-800 px-1.5 py-0.5 rounded">실적 ${b.fund}/10</span>
+              <span class="bg-slate-800 px-1.5 py-0.5 rounded">이벤트 ${b.news}/13</span>
             </div>
             <div class="text-[11px] text-slate-400 mt-1">
-              RS ${m.rs_alpha}% · Z ${m.z_score} · C/P ${m.cp_ratio ?? 'N/A'} · ATR $${m.atr14}
+              매출 ${revTxt} · 이익률 ${opmTxt} · PER ${peTxt} · 52W ${m.pct_from_52w_high}% · 공매도 ${sfTxt}
             </div>
           </td>
           <td class="p-3 text-right font-mono">
-            <div class="font-bold text-white">${tp.qty}주</div>
-            <div class="text-xs text-slate-400">$${tp.est_amount.toLocaleString()}</div>
+            <div class="font-bold text-white">${tp.qty}주 <span class="text-[11px] text-slate-400 font-normal">($${tp.est_amount.toLocaleString()})</span></div>
+            <div class="text-[11px] text-cyan-300 mt-0.5" title="${escapeHtml(pb.basis)}">🎯 눌림 $${pb.entry.toFixed(2)} (${pb.discount_pct}%)</div>
+            <div class="text-[10px] text-slate-400">눌림 ${pb.qty}주 · 새SL $${pb.stop_loss.toFixed(2)}</div>
           </td>
           <td class="p-3 text-right font-mono">
             <div class="text-rose-400 font-semibold">SL $${tp.stop_loss.toFixed(2)}</div>
@@ -1053,13 +1162,12 @@
       if (!item) return;
 
       const tp = item.trade_plan;
+      const pb = item.pullback_plan;
       const text = [
         `[${item.ticker}] 점수 ${item.total_score}/100 | 현재가 $${item.price.toFixed(2)}`,
-        `매수 수량: ${tp.qty}주 ($${tp.est_amount.toLocaleString()})`,
-        `손절(SL): $${tp.stop_loss.toFixed(2)} (예상 리스크 -$${tp.risk_usd})`,
-        `1차 분할익절(+1R, ${tp.half_qty}주): $${tp.tp1_scaleout.toFixed(2)} (도달 시 잔여 본절 이동)`,
-        `최종 목표(+2.5R): $${tp.take_profit.toFixed(2)}`,
-        `트레일링 스탑: $${tp.chandelier_stop.toFixed(2)} | 60일 POC: $${item.metrics.poc.toFixed(2)}`,
+        `[현재가 진입] ${tp.qty}주 | 손절 $${tp.stop_loss.toFixed(2)} | 1차(+1R) $${tp.tp1_scaleout.toFixed(2)} | 최종 $${tp.take_profit.toFixed(2)}`,
+        `[눌림목 대기] 진입 $${pb.entry.toFixed(2)} (${pb.discount_pct}%, ${pb.basis}) | ${pb.qty}주 | 새 손절 $${pb.stop_loss.toFixed(2)} | 1차 $${pb.tp1.toFixed(2)}`,
+        `트레일링 스탑: $${tp.chandelier_stop.toFixed(2)} | 60일 POC: $${item.metrics.poc.toFixed(2)} | 20일선: $${item.metrics.ma20.toFixed(2)}`,
       ].join("\n");
 
       try {
@@ -1138,6 +1246,23 @@
       document.getElementById("modalTP1").textContent = `$${tp.tp1_scaleout.toFixed(2)} (${tp.half_qty}주)`;
       document.getElementById("modalTP2").textContent = `$${tp.take_profit.toFixed(2)}`;
       document.getElementById("modalTrail").textContent = `$${tp.chandelier_stop.toFixed(2)}`;
+
+      const pb = item.pullback_plan;
+      document.getElementById("modalPbEntry").textContent = `$${pb.entry.toFixed(2)} (${pb.discount_pct}%)`;
+      document.getElementById("modalPbBasis").textContent = pb.basis;
+      document.getElementById("modalPbQty").textContent = `${pb.qty}주`;
+      document.getElementById("modalPbSL").textContent = `$${pb.stop_loss.toFixed(2)}`;
+      document.getElementById("modalPbTP1").textContent = `$${pb.tp1.toFixed(2)}`;
+      document.getElementById("modalPbTP2").textContent = `$${pb.tp2.toFixed(2)}`;
+
+      const fd = item.fundamentals || {};
+      const m = item.metrics;
+      document.getElementById("modalMaTrend").textContent = m.ma_trend || "-";
+      document.getElementById("modalHigh52").textContent = `$${m.high_52w} (${m.pct_from_52w_high}%)`;
+      document.getElementById("modalShortFloat").textContent = fd.short_float_pct !== null && fd.short_float_pct !== undefined ? `${fd.short_float_pct}%` : "N/A";
+      document.getElementById("modalRevG").textContent = fd.rev_growth_pct !== null && fd.rev_growth_pct !== undefined ? `${fd.rev_growth_pct >= 0 ? '+' : ''}${fd.rev_growth_pct}%` : "N/A";
+      document.getElementById("modalOpm").textContent = fd.op_margin_pct !== null && fd.op_margin_pct !== undefined ? `${fd.op_margin_pct}%` : "N/A";
+      document.getElementById("modalFwdPe").textContent = fd.forward_pe !== null && fd.forward_pe !== undefined ? `${fd.forward_pe}x` : "N/A";
 
       const footer = document.getElementById("modalFooterReasons");
       footer.innerHTML = [
@@ -1242,8 +1367,46 @@
         });
         overlaySeries.setData(overlayLine);
 
+        const sma50El = document.getElementById("sma50Legend");
+        const sma200El = document.getElementById("sma200Legend");
+        const sma50Data = (chartData.sma50 || []).map(mapTime);
+        const sma200Data = (chartData.sma200 || []).map(mapTime);
+
+        if (sma50Data.length > 0) {
+          const s50 = activeChart.addLineSeries({
+            color: "#60a5fa",
+            lineWidth: 1.5,
+            priceLineVisible: false,
+            lastValueVisible: true,
+            title: "SMA 50",
+          });
+          s50.setData(sma50Data);
+          sma50El.classList.remove("hidden");
+          sma50El.classList.add("flex");
+        } else {
+          sma50El.classList.add("hidden");
+          sma50El.classList.remove("flex");
+        }
+
+        if (sma200Data.length > 0) {
+          const s200 = activeChart.addLineSeries({
+            color: "#ec4899",
+            lineWidth: 2,
+            priceLineVisible: false,
+            lastValueVisible: true,
+            title: "SMA 200",
+          });
+          s200.setData(sma200Data);
+          sma200El.classList.remove("hidden");
+          sma200El.classList.add("flex");
+        } else {
+          sma200El.classList.add("hidden");
+          sma200El.classList.remove("flex");
+        }
+
         const tp = item.trade_plan;
         candleSeries.createPriceLine({ price: item.metrics.poc, color: "#a855f7", lineWidth: 2, lineStyle: LightweightCharts.LineStyle.Solid, axisLabelVisible: true, title: "POC" });
+        candleSeries.createPriceLine({ price: item.pullback_plan.entry, color: "#22d3ee", lineWidth: 2, lineStyle: LightweightCharts.LineStyle.Dashed, axisLabelVisible: true, title: "눌림진입" });
         candleSeries.createPriceLine({ price: item.price, color: "#94a3b8", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dotted, axisLabelVisible: true, title: "ENTRY" });
         candleSeries.createPriceLine({ price: tp.tp1_scaleout, color: "#fbbf24", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed, axisLabelVisible: true, title: "TP1 (+1R)" });
         candleSeries.createPriceLine({ price: tp.take_profit, color: "#10b981", lineWidth: 2, lineStyle: LightweightCharts.LineStyle.Dashed, axisLabelVisible: true, title: "TP2 (+2.5R)" });
