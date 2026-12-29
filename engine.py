@@ -1,23 +1,81 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import math
+import threading
+import time
+import xml.etree.ElementTree as ET
 import numpy as np
 import pandas as pd
+import requests
 import yfinance as yf
 
-# 악재 뉴스 필터링용 키워드
+KST = timezone(timedelta(hours=9))
+SEC_HEADERS = {
+    "User-Agent": "USInstitutionalScannerPro/2.0 (personal-research-tool@example.com)",
+    "Accept-Encoding": "gzip, deflate",
+}
+YAHOO_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+}
+
 NEGATIVE_KEYWORDS = [
     "dilution", "offering", "lawsuit", "sec investigation",
     "downgrade", "bankruptcy", "subpoena", "recall", "misses estimates"
 ]
 
-# 타임프레임별 차트 조회 기간 및 자동 적용 오버레이 설정
 TIMEFRAME_CONFIG = {
     "5m":  {"period": "5d",  "interval": "5m",  "overlay": "VWAP",   "color": "#38bdf8", "is_daily": False},
     "15m": {"period": "1mo", "interval": "15m", "overlay": "VWAP",   "color": "#38bdf8", "is_daily": False},
     "1h":  {"period": "3mo", "interval": "60m", "overlay": "SMA 20", "color": "#f59e0b", "is_daily": False},
     "1d":  {"period": "1y",  "interval": "1d",  "overlay": "SMA 20", "color": "#f59e0b", "is_daily": True},
+    "1mo": {"period": "max", "interval": "1mo", "overlay": "SMA 20", "color": "#f59e0b", "is_daily": True},
 }
+
+SECTOR_ETF_MAP = {
+    "Technology": "XLK",
+    "Communication Services": "XLC",
+    "Consumer Cyclical": "XLY",
+    "Consumer Defensive": "XLP",
+    "Financial Services": "XLF",
+    "Healthcare": "XLV",
+    "Industrials": "XLI",
+    "Energy": "XLE",
+    "Utilities": "XLU",
+    "Real Estate": "XLRE",
+    "Basic Materials": "XLB",
+}
+
+INDUSTRY_ETF_OVERRIDE = {
+    "Semiconductors": "SMH",
+    "Semiconductor Equipment & Materials": "SMH",
+}
+
+PRESET_UNIVERSES = {
+    "bigtech": {
+        "label": "빅테크 · 핵심 주도주",
+        "tickers": ["NVDA", "AAPL", "MSFT", "META", "AMZN", "GOOGL", "TSLA", "AVGO", "NFLX", "ORCL", "CRM", "PLTR"],
+    },
+    "ai_semi": {
+        "label": "AI · 반도체",
+        "tickers": ["NVDA", "AMD", "AVGO", "TSM", "MU", "ASML", "MRVL", "ARM", "SMCI", "ANET", "KLAC", "QCOM"],
+    },
+    "momentum": {
+        "label": "고변동 · 모멘텀 성장주",
+        "tickers": ["PLTR", "MSTR", "COIN", "HOOD", "APP", "CRWD", "PANW", "RKLB", "SOFI", "IONQ", "NET", "HIMS"],
+    },
+    "value_macro": {
+        "label": "금융 · 에너지 · 헬스케어 · 방산",
+        "tickers": ["JPM", "GS", "V", "MA", "XOM", "CVX", "LLY", "UNH", "LMT", "RTX", "GE", "CAT"],
+    },
+}
+
+_SEC_CIK_MAP: dict[str, str] = {}
+_SEC_CIK_LOADED_AT: float = 0.0
+_SEC_FORM4_CACHE: dict[str, tuple[float, dict]] = {}
+_SECTOR_CACHE: dict[str, tuple[float, dict]] = {}
+_ETF_RET_CACHE: dict[str, tuple[float, float]] = {}
+_SEC_LOCK = threading.Lock()
+_SEC_SEMAPHORE = threading.Semaphore(3)
 
 
 def safe_float(val, default: float = 0.0) -> float:
@@ -28,6 +86,39 @@ def safe_float(val, default: float = 0.0) -> float:
         return default
 
 
+def now_kst_str() -> str:
+    return datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S KST")
+
+
+def discover_market_tickers(mode: str = "most_actives", count: int = 12) -> list[str]:
+    """당일 미국 시장 거래량 폭발(most_actives) / 급등(day_gainers) 종목 자동 발굴"""
+    fallback = ["NVDA", "TSLA", "PLTR", "AMD", "AAPL", "MSFT", "META", "AMZN", "AVGO", "COIN", "MU", "SOFI"]
+    scr_id = "day_gainers" if mode == "day_gainers" else "most_actives"
+    try:
+        url = (
+            "https://query1.finance.yahoo.com/v1/finance/screener/predefined/saved"
+            f"?formatted=false&scrIds={scr_id}&count={count + 8}"
+        )
+        resp = requests.get(url, headers=YAHOO_HEADERS, timeout=5)
+        if resp.status_code == 200:
+            payload = resp.json()
+            quotes = payload.get("finance", {}).get("result", [{}])[0].get("quotes", [])
+            tickers = []
+            for q in quotes:
+                sym = str(q.get("symbol", "")).upper().strip()
+                price = safe_float(q.get("regularMarketPrice", 0))
+                if sym and sym.isalpha() and len(sym) <= 5 and price >= 5.0:
+                    if sym not in tickers:
+                        tickers.append(sym)
+                if len(tickers) >= count:
+                    break
+            if len(tickers) >= 4:
+                return tickers
+    except Exception:
+        pass
+    return fallback[:count]
+
+
 def fetch_market_regime() -> dict:
     """[조건 1] 시장 레짐 데이터(VIX, 미국 10년물 국채금리, SPY 20일 수익률) 조회"""
     regime = {
@@ -36,7 +127,7 @@ def fetch_market_regime() -> dict:
         "us10y_chg": 0.0,
         "spy_ret_20d": 0.0,
         "status": "NORMAL",
-        "regime_score": 10,
+        "regime_base_score": 7,
         "note": "정상 장세",
     }
 
@@ -59,15 +150,14 @@ def fetch_market_regime() -> dict:
     except Exception:
         pass
 
-    # 시장 레짐 점수 (최대 15점)
     score = 0
     vix = regime["vix"]
     if vix < 20.0:
-        score += 10
+        score += 8
         regime["status"] = "RISK_ON"
         regime["note"] = "안정 장세 (VIX 저변동)"
     elif vix < 28.0:
-        score += 5
+        score += 4
         regime["status"] = "CAUTION"
         regime["note"] = "경계 장세 (변동성 확대)"
     else:
@@ -76,14 +166,183 @@ def fetch_market_regime() -> dict:
         regime["note"] = "위험 장세 (VIX 28 이상 - 진입 보수적 접근)"
 
     if regime["us10y_chg"] < 0.15:
-        score += 5
+        score += 3
 
-    regime["regime_score"] = score
+    regime["regime_base_score"] = score
     return regime
 
 
+def get_etf_return_20d(etf_symbol: str) -> float | None:
+    """섹터 ETF 20일 수익률 조회 (15분 캐시)"""
+    now = time.time()
+    cached = _ETF_RET_CACHE.get(etf_symbol)
+    if cached and (now - cached[0]) < 900:
+        return cached[1]
+    try:
+        hist = yf.Ticker(etf_symbol).history(period="2mo")
+        if hist is not None and len(hist) >= 21:
+            ret = round(safe_float((hist["Close"].iloc[-1] / hist["Close"].iloc[-21]) - 1) * 100, 2)
+            _ETF_RET_CACHE[etf_symbol] = (now, ret)
+            return ret
+    except Exception:
+        pass
+    return None
+
+
+def get_stock_sector_alignment(symbol: str, tk: yf.Ticker, spy_ret_20d: float) -> dict:
+    """종목의 소속 섹터 ETF 강세(SPY 대비 초과수익) 여부 확인"""
+    now = time.time()
+    cached_meta = _SECTOR_CACHE.get(symbol)
+    if cached_meta and (now - cached_meta[0]) < 86400:
+        meta = cached_meta[1]
+    else:
+        sector_name = ""
+        industry_name = ""
+        try:
+            info = tk.info or {}
+            sector_name = str(info.get("sector") or "")
+            industry_name = str(info.get("industry") or "")
+        except Exception:
+            pass
+        etf = INDUSTRY_ETF_OVERRIDE.get(industry_name) or SECTOR_ETF_MAP.get(sector_name) or ""
+        meta = {"sector": sector_name, "etf": etf}
+        _SECTOR_CACHE[symbol] = (now, meta)
+
+    etf = meta["etf"]
+    if not etf:
+        return {"sector": meta["sector"], "etf": None, "etf_ret_20d": None, "aligned": False}
+
+    etf_ret = get_etf_return_20d(etf)
+    aligned = (etf_ret is not None) and (etf_ret >= spy_ret_20d)
+    return {
+        "sector": meta["sector"],
+        "etf": etf,
+        "etf_ret_20d": etf_ret,
+        "aligned": aligned,
+    }
+
+
+def _load_sec_cik_map():
+    """SEC 공식 company_tickers.json 1회 로딩 및 24시간 캐시"""
+    global _SEC_CIK_MAP, _SEC_CIK_LOADED_AT
+    now = time.time()
+    if _SEC_CIK_MAP and (now - _SEC_CIK_LOADED_AT) < 86400:
+        return
+    with _SEC_LOCK:
+        if _SEC_CIK_MAP and (time.time() - _SEC_CIK_LOADED_AT) < 86400:
+            return
+        try:
+            resp = requests.get(
+                "https://www.sec.gov/files/company_tickers.json",
+                headers=SEC_HEADERS,
+                timeout=6,
+            )
+            if resp.status_code == 200:
+                raw = resp.json()
+                mapping = {}
+                for item in raw.values():
+                    t = str(item.get("ticker", "")).upper().strip()
+                    cik = str(item.get("cik_str", "")).strip()
+                    if t and cik.isdigit():
+                        mapping[t] = cik.zfill(10)
+                if mapping:
+                    _SEC_CIK_MAP = mapping
+                    _SEC_CIK_LOADED_AT = time.time()
+        except Exception:
+            pass
+
+
+def check_sec_form4_insider_buy(symbol: str, lookback_days: int = 45) -> dict:
+    """미국 SEC EDGAR 공식 무료 API로 최근 45일 임원 장내 직접매수(Form 4, Code P) 확인"""
+    now = time.time()
+    cached = _SEC_FORM4_CACHE.get(symbol)
+    if cached and (now - cached[0]) < 21600:
+        return cached[1]
+
+    default_res = {"has_insider_buy": False, "summary": None, "count": 0}
+    _load_sec_cik_map()
+    cik = _SEC_CIK_MAP.get(symbol)
+    if not cik:
+        _SEC_FORM4_CACHE[symbol] = (now, default_res)
+        return default_res
+
+    try:
+        with _SEC_SEMAPHORE:
+            sub_url = f"https://data.sec.gov/submissions/CIK{cik}.json"
+            sub_resp = requests.get(sub_url, headers=SEC_HEADERS, timeout=4)
+            if sub_resp.status_code != 200:
+                return default_res
+
+            recent = sub_resp.json().get("filings", {}).get("recent", {})
+            forms = recent.get("form", [])
+            dates = recent.get("filingDate", [])
+            accs = recent.get("accessionNumber", [])
+            docs = recent.get("primaryDocument", [])
+
+            cutoff = (datetime.now(timezone.utc) - timedelta(days=lookback_days)).strftime("%Y-%m-%d")
+            candidates = []
+            for f_type, f_date, acc, doc in zip(forms, dates, accs, docs):
+                if f_date < cutoff:
+                    break
+                if f_type == "4" and doc:
+                    candidates.append((f_date, acc, doc))
+                if len(candidates) >= 3:
+                    break
+
+            cik_int = str(int(cik))
+            purchases = []
+
+            for f_date, acc, doc in candidates:
+                acc_clean = acc.replace("-", "")
+                xml_name = doc.split("/")[-1]
+                if not xml_name.lower().endswith(".xml"):
+                    continue
+                xml_url = f"https://www.sec.gov/Archives/edgar/data/{cik_int}/{acc_clean}/{xml_name}"
+                x_resp = requests.get(xml_url, headers=SEC_HEADERS, timeout=4)
+                if x_resp.status_code != 200:
+                    continue
+
+                try:
+                    root = ET.fromstring(x_resp.content)
+                    owner_el = root.find(".//rptOwnerName")
+                    owner = owner_el.text.strip() if (owner_el is not None and owner_el.text) else "임원"
+
+                    for tx in root.findall(".//nonDerivativeTransaction"):
+                        code_el = tx.find(".//transactionCoding/transactionCode")
+                        if code_el is not None and code_el.text and code_el.text.strip().upper() == "P":
+                            sh_el = tx.find(".//transactionAmounts/transactionShares/value")
+                            pr_el = tx.find(".//transactionAmounts/transactionPricePerShare/value")
+                            shares = int(safe_float(sh_el.text if sh_el is not None else 0))
+                            px = safe_float(pr_el.text if pr_el is not None else 0)
+                            val_usd = shares * px
+                            if shares > 0:
+                                purchases.append({
+                                    "date": f_date,
+                                    "owner": owner,
+                                    "shares": shares,
+                                    "value_usd": round(val_usd, 0),
+                                })
+                except Exception:
+                    continue
+
+            if purchases:
+                top = purchases[0]
+                val_str = f" (${top['value_usd']:,.0f})" if top["value_usd"] > 0 else ""
+                res = {
+                    "has_insider_buy": True,
+                    "count": len(purchases),
+                    "summary": f"{top['date']} {top['owner']} {top['shares']:,}주 장내매수{val_str}",
+                }
+                _SEC_FORM4_CACHE[symbol] = (now, res)
+                return res
+    except Exception:
+        pass
+
+    _SEC_FORM4_CACHE[symbol] = (now, default_res)
+    return default_res
+
+
 def _extract_news_headlines(ticker_obj: yf.Ticker) -> list[str]:
-    """yfinance 구버전/신버전 뉴스 포맷을 모두 안전하게 파싱"""
     headlines = []
     try:
         raw_news = ticker_obj.news or []
@@ -210,8 +469,72 @@ def detect_ttm_squeeze_and_poc(df_daily: pd.DataFrame, fallback_price: float) ->
     }
 
 
+def fetch_held_returns_df(held_tickers: list[str]) -> pd.DataFrame:
+    """보유종목 60일 일간 수익률 DataFrame 1회 일괄 조회 (상관계수 검사용)"""
+    cleaned = []
+    for t in held_tickers:
+        s = t.strip().upper()
+        if s and s not in cleaned:
+            cleaned.append(s)
+    if not cleaned:
+        return pd.DataFrame()
+
+    try:
+        raw = yf.download(cleaned, period="4mo", interval="1d", progress=False, auto_adjust=True)
+        if raw is None or raw.empty:
+            return pd.DataFrame()
+        if isinstance(raw.columns, pd.MultiIndex):
+            close_df = raw["Close"]
+        else:
+            close_df = pd.DataFrame({cleaned[0]: raw["Close"]})
+        if isinstance(close_df, pd.Series):
+            close_df = close_df.to_frame(name=cleaned[0])
+        return close_df.pct_change().dropna(how="all").tail(60)
+    except Exception:
+        return pd.DataFrame()
+
+
+def compute_max_correlation(symbol: str, stock_close: pd.Series, held_returns_df: pd.DataFrame) -> dict | None:
+    """개별 종목과 보유종목들 간의 최근 60일 수익률 상관계수 계산"""
+    if held_returns_df is None or held_returns_df.empty:
+        return None
+    try:
+        stock_ret = stock_close.pct_change().dropna().tail(60).copy()
+        stock_ret.index = pd.to_datetime(stock_ret.index).tz_localize(None).normalize()
+
+        held_norm = held_returns_df.copy()
+        held_norm.index = pd.to_datetime(held_norm.index).tz_localize(None).normalize()
+
+        best_ticker = None
+        best_corr = -1.0
+        for col in held_norm.columns:
+            if str(col).upper() == symbol:
+                continue
+            joined = pd.concat([stock_ret.rename("s"), held_norm[col].rename("h")], axis=1).dropna()
+            if len(joined) >= 20:
+                c = safe_float(joined["s"].corr(joined["h"]), 0.0)
+                if c > best_corr:
+                    best_corr = c
+                    best_ticker = str(col).upper()
+
+        if best_ticker is not None and best_corr >= 0.75:
+            return {
+                "ticker": best_ticker,
+                "corr": round(best_corr, 2),
+                "warning": f"보유종목 {best_ticker}와 상관관계 {best_corr:.2f} (중복 리스크)",
+            }
+    except Exception:
+        pass
+    return None
+
+
 def analyze_single_stock(
-    symbol: str, regime: dict, equity: float, risk_pct: float
+    symbol: str,
+    regime: dict,
+    equity: float,
+    risk_pct: float,
+    held_returns_df: pd.DataFrame,
+    include_sec: bool = True,
 ) -> dict | None:
     symbol = symbol.strip().upper()
     if not symbol:
@@ -228,38 +551,88 @@ def analyze_single_stock(
         low_s = df_daily["Low"]
         vol_s = df_daily["Volume"]
 
-        price = safe_float(close_s.iloc[-1])
-        prev_close = safe_float(close_s.iloc[-2], price)
-        change_pct = round(((price / prev_close) - 1) * 100, 2) if prev_close > 0 else 0.0
+        daily_last_close = safe_float(close_s.iloc[-1])
+        prev_close = safe_float(close_s.iloc[-2], daily_last_close)
+        price = daily_last_close
 
         reasons = []
         warnings = []
         breakdown = {
-            "regime": regime["regime_score"],  # 최대 15
-            "micro": 0,                        # 최대 25
-            "quant": 0,                        # 최대 30
-            "options": 0,                      # 최대 15
-            "news": 0,                         # 최대 15
+            "regime": regime["regime_base_score"],
+            "micro": 0,
+            "quant": 0,
+            "options": 0,
+            "news": 0,
         }
 
-        # [조건 2] 수급·미시구조: 5분봉 VWAP + RVOL + 60일 매물대(POC) (25점)
+        sector_info = get_stock_sector_alignment(symbol, tk, regime["spy_ret_20d"])
+        if sector_info["aligned"]:
+            breakdown["regime"] += 4
+            reasons.append(f"섹터 동행 강세 ({sector_info['etf']} {sector_info['etf_ret_20d']:+.1f}%)")
+
         vwap_val = price
+        ext_price = None
+        ext_gap_pct = 0.0
+        session_tag = "REG"
+
         try:
-            df_5m = tk.history(period="5d", interval="5m")
+            df_5m = tk.history(period="5d", interval="5m", prepost=True)
             if df_5m is not None and not df_5m.empty:
-                last_session_date = df_5m.index[-1].date()
-                session_df = df_5m[df_5m.index.date == last_session_date]
-                if not session_df.empty and session_df["Volume"].sum() > 0:
-                    tp = (session_df["High"] + session_df["Low"] + session_df["Close"]) / 3.0
+                df_5m = df_5m.sort_index()
+                if df_5m.index.tz is not None:
+                    df_et = df_5m.tz_convert("America/New_York")
+                else:
+                    df_et = df_5m
+
+                last_ts = df_et.index[-1]
+                last_date = last_ts.date()
+                day_df = df_et[df_et.index.date == last_date]
+
+                reg_df = day_df.between_time("09:30", "15:59")
+                if reg_df.empty:
+                    prev_days = df_et[df_et.index.date < last_date]
+                    if not prev_days.empty:
+                        prev_d = prev_days.index[-1].date()
+                        reg_df = prev_days[prev_days.index.date == prev_d].between_time("09:30", "15:59")
+
+                if not reg_df.empty and reg_df["Volume"].sum() > 0:
+                    tp = (reg_df["High"] + reg_df["Low"] + reg_df["Close"]) / 3.0
                     vwap_val = safe_float(
-                        (tp * session_df["Volume"]).sum() / session_df["Volume"].sum(),
+                        (tp * reg_df["Volume"]).sum() / reg_df["Volume"].sum(),
                         price,
                     )
-                    price = safe_float(session_df["Close"].iloc[-1], price)
+                    price = safe_float(reg_df["Close"].iloc[-1], price)
+
+                latest_ext_px = safe_float(df_et["Close"].iloc[-1], price)
+                hm = last_ts.hour * 60 + last_ts.minute
+                if hm < 9 * 60 + 30:
+                    session_tag = "PRE"
+                    ext_price = round(latest_ext_px, 2)
+                    ref_px = daily_last_close if daily_last_close > 0 else prev_close
+                    ext_gap_pct = round(((ext_price / ref_px) - 1) * 100, 2) if ref_px > 0 else 0.0
+                elif hm >= 16 * 60:
+                    session_tag = "POST"
+                    ext_price = round(latest_ext_px, 2)
+                    ext_gap_pct = round(((ext_price / price) - 1) * 100, 2) if price > 0 else 0.0
+                else:
+                    session_tag = "REG"
+                    if not reg_df.empty and prev_close > 0:
+                        open_px = safe_float(reg_df["Open"].iloc[0], price)
+                        ext_gap_pct = round(((open_px / prev_close) - 1) * 100, 2)
         except Exception:
             pass
 
-        if price >= vwap_val:
+        change_pct = round(((price / prev_close) - 1) * 100, 2) if prev_close > 0 else 0.0
+
+        if session_tag == "PRE" and ext_gap_pct >= 2.0:
+            reasons.append(f"프리마켓 갭상승 (+{ext_gap_pct:.1f}%)")
+        elif session_tag == "PRE" and ext_gap_pct <= -2.0:
+            warnings.append(f"프리마켓 갭하락 ({ext_gap_pct:.1f}%)")
+        elif session_tag == "POST" and abs(ext_gap_pct) >= 2.0:
+            (reasons if ext_gap_pct > 0 else warnings).append(f"애프터마켓 {ext_gap_pct:+.1f}%")
+
+        above_vwap = bool(price >= vwap_val)
+        if above_vwap:
             breakdown["micro"] += 10
             reasons.append(f"VWAP 상회 (${vwap_val:.2f})")
         else:
@@ -279,37 +652,36 @@ def analyze_single_stock(
         poc_price = sq_poc["poc_price"]
         if sq_poc["above_poc"]:
             breakdown["micro"] += 7
-            reasons.append(f"60일 매물대(POC ${poc_price:.2f}) 상회 지지")
+            reasons.append(f"60일 매물대(POC ${poc_price:.2f}) 지지")
         else:
             warnings.append(f"상단 매물대 저항 (POC ${poc_price:.2f})")
 
-        # [조건 3] 퀀트·스퀴즈: RS 알파 + Z-Score + TTM 스퀴즈 (30점)
         ret_20d = round(((close_s.iloc[-1] / close_s.iloc[-21]) - 1) * 100, 2)
         rs_alpha = round(ret_20d - regime["spy_ret_20d"], 2)
         if rs_alpha >= 2.0:
-            breakdown["quant"] += 10
+            breakdown["quant"] += 9
             reasons.append(f"SPY 대비 주도주 알파 (+{rs_alpha}%)")
         elif rs_alpha > 0:
-            breakdown["quant"] += 5
+            breakdown["quant"] += 4
 
         ma20 = safe_float(close_s.rolling(20).mean().iloc[-1], price)
         std20 = safe_float(close_s.rolling(20).std().iloc[-1], 0.0)
         z_score = round((price - ma20) / std20, 2) if std20 > 0 else 0.0
         if 0.0 <= z_score <= 2.2:
-            breakdown["quant"] += 10
+            breakdown["quant"] += 8
             reasons.append(f"건전 추세 구간 (Z {z_score})")
         elif z_score > 2.2:
             warnings.append(f"단기 과열 구간 (Z {z_score})")
 
         if sq_poc["squeeze_state"] == "FIRED_UP":
-            breakdown["quant"] += 10
+            breakdown["quant"] += 8
             reasons.append("TTM 변동성 스퀴즈 상방 돌파")
         elif sq_poc["squeeze_state"] == "SQUEEZE_ON":
-            breakdown["quant"] += 5
+            breakdown["quant"] += 4
             reasons.append("TTM 변동성 스퀴즈 압축 중")
 
-        # [조건 4] 옵션 수급·변동성: 최근월물 C/P 비율 & UOA (15점)
         cp_ratio = None
+        has_uoa = False
         try:
             expirations = tk.options
             if expirations:
@@ -329,18 +701,24 @@ def analyze_single_stock(
                     & (chain.calls["volume"].fillna(0) >= 500)
                 ]
                 if not uoa_calls.empty:
+                    has_uoa = True
                     breakdown["options"] += 5
                     reasons.append(f"이상 콜수급 포착 ({len(uoa_calls)}개 행사가)")
         except Exception:
             pass
 
-        # [조건 5] 이벤트·어닝 블랙아웃·뉴스 필터 (15점)
         earnings_info = check_earnings_blackout(tk, blackout_days=3)
         headlines = _extract_news_headlines(tk)
         bad_hits = [
             h for h in headlines
             if any(kw in h.lower() for kw in NEGATIVE_KEYWORDS)
         ]
+
+        sec_info = (
+            check_sec_form4_insider_buy(symbol, lookback_days=45)
+            if include_sec
+            else {"has_insider_buy": False, "summary": None, "count": 0}
+        )
 
         if earnings_info["is_blackout"]:
             breakdown["news"] = 0
@@ -353,6 +731,13 @@ def analyze_single_stock(
                 breakdown["news"] += 10
                 if headlines:
                     reasons.append("뉴스·어닝 안전 필터 통과")
+            if sec_info["has_insider_buy"]:
+                breakdown["news"] += 5
+                reasons.insert(0, f"🏛 SEC 내부자 장내매수 ({sec_info['summary']})")
+
+        corr_warn = compute_max_correlation(symbol, close_s, held_returns_df)
+        if corr_warn:
+            warnings.insert(0, f"🔗 {corr_warn['warning']}")
 
         total_score = sum(breakdown.values())
 
@@ -363,7 +748,6 @@ def analyze_single_stock(
         if earnings_info["is_blackout"]:
             total_score = min(total_score, 55)
 
-        # ATR 기반 포지션 사이징 + 분할익절(+1R) + 최종익절(+2.5R) + 샹들리에 트레일링
         tr = pd.concat([
             high_s - low_s,
             (high_s - close_s.shift(1)).abs(),
@@ -391,6 +775,25 @@ def analyze_single_stock(
             "total_score": total_score,
             "is_blackout": earnings_info["is_blackout"],
             "earnings": earnings_info,
+            "sector": sector_info,
+            "sec_insider": sec_info,
+            "correlation": corr_warn,
+            "extended": {
+                "session": session_tag,
+                "price": ext_price,
+                "gap_pct": ext_gap_pct,
+            },
+            "flags": {
+                "above_vwap": above_vwap,
+                "rvol_surge": rvol >= 1.5,
+                "above_poc": sq_poc["above_poc"],
+                "squeeze_active": sq_poc["squeeze_state"] in ("FIRED_UP", "SQUEEZE_ON"),
+                "call_dominant": (cp_ratio is not None and cp_ratio >= 1.3),
+                "has_uoa": has_uoa,
+                "sector_aligned": sector_info["aligned"],
+                "insider_buy": sec_info["has_insider_buy"],
+                "gap_up": ext_gap_pct >= 2.0,
+            },
             "breakdown": breakdown,
             "metrics": {
                 "vwap": round(vwap_val, 2),
@@ -421,15 +824,45 @@ def analyze_single_stock(
 
 
 def run_scanner(
-    tickers: list[str], equity: float = 50000.0, risk_pct: float = 1.0
+    tickers: list[str],
+    equity: float = 50000.0,
+    risk_pct: float = 1.0,
+    held_tickers: list[str] | None = None,
+    mode: str = "custom",
+    include_sec: bool = True,
 ) -> dict:
-    regime = fetch_market_regime()
-    results = []
+    if mode in ("most_actives", "day_gainers"):
+        target_tickers = discover_market_tickers(mode=mode, count=12)
+    elif mode in PRESET_UNIVERSES:
+        target_tickers = list(PRESET_UNIVERSES[mode]["tickers"])
+    else:
+        target_tickers = []
+        for t in tickers:
+            s = t.strip().upper()
+            if s and s not in target_tickers:
+                target_tickers.append(s)
 
-    with ThreadPoolExecutor(max_workers=6) as executor:
+    target_tickers = target_tickers[:20]
+
+    regime = fetch_market_regime()
+    held_returns_df = fetch_held_returns_df(held_tickers or [])
+
+    if include_sec:
+        _load_sec_cik_map()
+
+    results = []
+    with ThreadPoolExecutor(max_workers=5) as executor:
         futures = [
-            executor.submit(analyze_single_stock, t, regime, equity, risk_pct)
-            for t in tickers
+            executor.submit(
+                analyze_single_stock,
+                t,
+                regime,
+                equity,
+                risk_pct,
+                held_returns_df,
+                include_sec,
+            )
+            for t in target_tickers
         ]
         for f in futures:
             res = f.result()
@@ -438,10 +871,39 @@ def run_scanner(
 
     results.sort(key=lambda x: (not x["is_blackout"], x["total_score"]), reverse=True)
     return {
-        "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "updated_at": now_kst_str(),
+        "mode": mode,
+        "scanned_tickers": target_tickers,
         "regime": regime,
         "results": results,
     }
+
+
+def fetch_latest_prices(tickers: list[str]) -> dict[str, float]:
+    """매매일지 보유 포지션 실시간 평가손익 계산용 현재가 일괄 조회"""
+    prices = {}
+    cleaned = [t.strip().upper() for t in tickers if t.strip()]
+    if not cleaned:
+        return prices
+
+    def _one(sym: str):
+        try:
+            tk = yf.Ticker(sym)
+            h = tk.history(period="2d", interval="5m", prepost=True)
+            if h is not None and not h.empty:
+                return sym, round(safe_float(h["Close"].iloc[-1]), 2)
+            d = tk.history(period="5d", interval="1d")
+            if d is not None and not d.empty:
+                return sym, round(safe_float(d["Close"].iloc[-1]), 2)
+        except Exception:
+            pass
+        return sym, None
+
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        for sym, px in ex.map(_one, cleaned[:25]):
+            if px and px > 0:
+                prices[sym] = px
+    return prices
 
 
 def fetch_chart_data(symbol: str, interval: str = "5m") -> dict:
@@ -480,9 +942,12 @@ def fetch_chart_data(symbol: str, interval: str = "5m") -> dict:
     candles = []
     overlay_line = []
     volumes = []
+    seen_times = set()
 
     for ts, row in df.iterrows():
         time_val = ts.strftime("%Y-%m-%d") if cfg["is_daily"] else int(ts.timestamp())
+        if time_val in seen_times:
+            continue
         o = round(safe_float(row["Open"]), 2)
         h = round(safe_float(row["High"]), 2)
         l = round(safe_float(row["Low"]), 2)
@@ -492,6 +957,7 @@ def fetch_chart_data(symbol: str, interval: str = "5m") -> dict:
         if o <= 0 or h <= 0 or l <= 0 or c <= 0:
             continue
 
+        seen_times.add(time_val)
         candles.append({"time": time_val, "open": o, "high": h, "low": l, "close": c})
         volumes.append({
             "time": time_val,
