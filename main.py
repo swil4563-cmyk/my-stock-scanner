@@ -15,7 +15,7 @@ from engine import (
 
 BASE_DIR = Path(__file__).resolve().parent
 
-app = FastAPI(title="US Institutional Swing Terminal v10 Lite")
+app = FastAPI(title="US Institutional Swing Terminal v10.2 Lite")
 
 DEFAULT_WATCHLIST = [
     "NVDA", "AAPL", "MSFT", "META", "AMZN",
@@ -26,6 +26,11 @@ DEFAULT_WATCHLIST = [
 @app.get("/")
 def serve_dashboard():
     return FileResponse(BASE_DIR / "index.html")
+
+
+@app.get("/api/health")
+def api_health():
+    return {"status": "ok", "version": "v10.2 Lite"}
 
 
 @app.get("/api/universe")

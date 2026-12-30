@@ -670,25 +670,36 @@ def _load_sec_cik_map():
 
 
 def check_sec_form4_insider_buy(symbol: str, lookback_days: int = 45) -> dict:
-    """미국 SEC EDGAR 공식 무료 API로 최근 45일 임원 장내 직접매수(Form 4, Code P) 확인"""
+    """미국 SEC EDGAR 공식 무료 API로 최근 45일 임원 장내 직접매수(Form 4, Code P) 날짜·분할 합산 확인"""
     now = time.time()
     cached = _SEC_FORM4_CACHE.get(symbol)
-    if cached and (now - cached[0]) < 21600:
-        return cached[1]
+    if cached:
+        ttl = 21600 if cached[1].get("_ok", True) else 120
+        if (now - cached[0]) < ttl:
+            return cached[1]
 
-    default_res = {"has_insider_buy": False, "summary": None, "count": 0}
+    default_res = {"has_insider_buy": False, "summary": None, "count": 0, "_ok": True}
+    fail_res = {"has_insider_buy": False, "summary": None, "count": 0, "_ok": False}
     _load_sec_cik_map()
     cik = _SEC_CIK_MAP.get(symbol)
     if not cik:
         _SEC_FORM4_CACHE[symbol] = (now, default_res)
         return default_res
 
+    def _prune_sec_cache():
+        if len(_SEC_FORM4_CACHE) > 650:
+            oldest = sorted(_SEC_FORM4_CACHE.items(), key=lambda kv: kv[1][0])[:100]
+            for k, _ in oldest:
+                _SEC_FORM4_CACHE.pop(k, None)
+
     try:
         with _SEC_SEMAPHORE:
             sub_url = f"https://data.sec.gov/submissions/CIK{cik}.json"
             sub_resp = requests.get(sub_url, headers=SEC_HEADERS, timeout=4)
             if sub_resp.status_code != 200:
-                return default_res
+                _prune_sec_cache()
+                _SEC_FORM4_CACHE[symbol] = (now, fail_res)
+                return fail_res
 
             recent = sub_resp.json().get("filings", {}).get("recent", {})
             forms = recent.get("form", [])
@@ -703,11 +714,11 @@ def check_sec_form4_insider_buy(symbol: str, lookback_days: int = 45) -> dict:
                     break
                 if f_type == "4" and doc:
                     candidates.append((f_date, acc, doc))
-                if len(candidates) >= 3:
+                if len(candidates) >= 8:
                     break
 
             cik_int = str(int(cik))
-            purchases = []
+            grouped_by_owner = {}
 
             for f_date, acc, doc in candidates:
                 acc_clean = acc.replace("-", "")
@@ -724,6 +735,10 @@ def check_sec_form4_insider_buy(symbol: str, lookback_days: int = 45) -> dict:
                     owner_el = root.find(".//rptOwnerName")
                     owner = owner_el.text.strip() if (owner_el is not None and owner_el.text) else "임원"
 
+                    file_shares = 0
+                    file_val = 0.0
+                    file_tx_count = 0
+
                     for tx in root.findall(".//nonDerivativeTransaction"):
                         code_el = tx.find(".//transactionCoding/transactionCode")
                         if code_el is not None and code_el.text and code_el.text.strip().upper() == "P":
@@ -731,33 +746,56 @@ def check_sec_form4_insider_buy(symbol: str, lookback_days: int = 45) -> dict:
                             pr_el = tx.find(".//transactionAmounts/transactionPricePerShare/value")
                             shares = int(safe_float(sh_el.text if sh_el is not None else 0))
                             px = safe_float(pr_el.text if pr_el is not None else 0)
-                            val_usd = shares * px
                             if shares > 0:
-                                purchases.append({
-                                    "date": f_date,
-                                    "owner": owner,
-                                    "shares": shares,
-                                    "value_usd": round(val_usd, 0),
-                                })
+                                file_shares += shares
+                                file_val += shares * px
+                                file_tx_count += 1
+
+                    if file_shares > 0:
+                        if owner not in grouped_by_owner:
+                            grouped_by_owner[owner] = {
+                                "owner": owner,
+                                "dates": set(),
+                                "shares": 0,
+                                "value_usd": 0.0,
+                                "tx_count": 0,
+                            }
+                        grouped_by_owner[owner]["dates"].add(f_date)
+                        grouped_by_owner[owner]["shares"] += file_shares
+                        grouped_by_owner[owner]["value_usd"] += file_val
+                        grouped_by_owner[owner]["tx_count"] += file_tx_count
                 except Exception:
                     continue
 
-            if purchases:
+            if grouped_by_owner:
+                purchases = sorted(
+                    grouped_by_owner.values(),
+                    key=lambda x: (max(x["dates"]), x["value_usd"], x["shares"]),
+                    reverse=True,
+                )
                 top = purchases[0]
+                sorted_dates = sorted(top["dates"])
+                date_label = sorted_dates[0] if len(sorted_dates) == 1 else f"{sorted_dates[0]}~{sorted_dates[-1]}"
                 val_str = f" (${top['value_usd']:,.0f})" if top["value_usd"] > 0 else ""
+                split_note = f" · {top['tx_count']}건 합산" if top["tx_count"] > 1 else ""
+                extra_note = f" 외 {len(purchases) - 1}명" if len(purchases) > 1 else ""
                 res = {
                     "has_insider_buy": True,
-                    "count": len(purchases),
-                    "summary": f"{top['date']} {top['owner']} {top['shares']:,}주 장내매수{val_str}",
+                    "count": sum(p["tx_count"] for p in purchases),
+                    "summary": f"{date_label} {top['owner']} {top['shares']:,}주 장내매수{val_str}{split_note}{extra_note}",
+                    "_ok": True,
                 }
+                _prune_sec_cache()
                 _SEC_FORM4_CACHE[symbol] = (now, res)
                 return res
     except Exception:
-        pass
+        _prune_sec_cache()
+        _SEC_FORM4_CACHE[symbol] = (now, fail_res)
+        return fail_res
 
+    _prune_sec_cache()
     _SEC_FORM4_CACHE[symbol] = (now, default_res)
     return default_res
-
 
 def _extract_news_headlines(ticker_obj: yf.Ticker) -> list[str]:
     headlines = []
