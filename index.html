@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
-  <title>US Institutional Terminal v6 MAX</title>
+  <title>US Institutional Terminal v8 MAX</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
 </head>
@@ -14,9 +14,9 @@
     <header class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
       <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
-          <h1 class="text-lg sm:text-xl font-bold tracking-tight text-white">US Institutional Terminal v6 MAX</h1>
+          <h1 class="text-lg sm:text-xl font-bold tracking-tight text-white">US Institutional Terminal v8 MAX</h1>
           <p class="text-[11px] sm:text-xs text-slate-400 mt-0.5">
-            S&P500·나스닥100·미국주 MAX 2단계 전수 스캔 · 시장 브레드스 · 11대 섹터 · 눌림목·매매일지
+            565종목 전수 전체 목록 보기 · 터치 시 즉시 정밀분석/차트 · 전수 HTS 필터 · 실적 D-14 · 매매일지
           </p>
         </div>
         <div class="inline-flex bg-slate-950 p-1 rounded-xl border border-slate-800 self-start">
@@ -70,7 +70,7 @@
             <div class="flex flex-wrap items-center justify-between gap-2">
               <span class="text-[11px] font-bold text-sky-300">🛰️ 대규모 전수 스캔 (1차 고속 필터 → 최상위 정밀 채점)</span>
               <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
-                <select id="funnelFocusSelect" onchange="saveSettings()"
+                <select id="funnelFocusSelect" onchange="onFunnelFocusChanged()"
                   class="bg-slate-900 border border-slate-700 rounded-md px-2 py-1 text-slate-200">
                   <option value="balanced">⚖️ 종합 강세 선별</option>
                   <option value="pullback">🎯 눌림목 후보 선별</option>
@@ -78,9 +78,10 @@
                 </select>
                 <select id="funnelTopNSelect" onchange="saveSettings()"
                   class="bg-slate-900 border border-slate-700 rounded-md px-2 py-1 font-mono text-slate-200">
-                  <option value="16">Top 16</option>
-                  <option value="24" selected>Top 24</option>
-                  <option value="32">Top 32</option>
+                  <option value="0">⚡ 전수 목록만 (2단계 생략)</option>
+                  <option value="16">Top 16 정밀</option>
+                  <option value="24" selected>Top 24 정밀</option>
+                  <option value="32">Top 32 정밀</option>
                 </select>
               </div>
             </div>
@@ -161,8 +162,14 @@
 
         <div class="pt-2.5 border-t border-slate-800/80 space-y-2">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="text-[11px] text-emerald-300 font-semibold">2. HTS식 조건검색 필터 (체크한 조건 충족 종목만 즉시 표시)</div>
+            <div>
+              <div class="text-[11px] text-emerald-300 font-semibold">2. HTS식 조건검색 필터 (체크한 조건 충족 종목만 표시)</div>
+              <div class="text-[10px] text-slate-400 mt-0.5">
+                <span class="px-1 py-0.2 bg-sky-500/20 text-sky-300 border border-sky-500/40 rounded font-semibold">전수</span> 표시는 나스닥100 · S&amp;P500 · 미국주 MAX 전체 종목을 1단계에서 직접 검색합니다
+              </div>
+            </div>
             <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <button id="funnelRescanBtn" onclick="runScan(true)" class="hidden bg-sky-600 hover:bg-sky-500 text-white px-2.5 py-1 rounded-md font-bold animate-pulse">🔄 바뀐 조건 전수 재검색</button>
               <button onclick="applyFilterPreset('swing')" class="bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 px-2 py-1 rounded-md font-semibold">⚖️ 정석 스윙</button>
               <button onclick="applyFilterPreset('pullback')" class="bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 px-2 py-1 rounded-md font-semibold">🎯 우량 눌림목</button>
               <button onclick="applyFilterPreset('breakout')" class="bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 px-2 py-1 rounded-md font-semibold">🚀 급등 돌파</button>
@@ -178,20 +185,20 @@
             </div>
           </div>
           <div class="flex flex-wrap gap-1.5 text-xs">
-            <label class="filter-chip"><input type="checkbox" id="fltNoBlackout" onchange="saveSettings(); renderFilteredResults();" class="accent-emerald-500 mr-1" />어닝 차단 제외</label>
-            <label class="filter-chip"><input type="checkbox" id="fltVwap" onchange="saveSettings(); renderFilteredResults();" class="accent-emerald-500 mr-1" />VWAP 상회</label>
-            <label class="filter-chip"><input type="checkbox" id="fltRvol" onchange="saveSettings(); renderFilteredResults();" class="accent-emerald-500 mr-1" />RVOL 1.5x↑</label>
-            <label class="filter-chip"><input type="checkbox" id="fltPoc" onchange="saveSettings(); renderFilteredResults();" class="accent-emerald-500 mr-1" />POC 지지</label>
-            <label class="filter-chip"><input type="checkbox" id="fltSqueeze" onchange="saveSettings(); renderFilteredResults();" class="accent-emerald-500 mr-1" />TTM 스퀴즈</label>
-            <label class="filter-chip"><input type="checkbox" id="fltOptions" onchange="saveSettings(); renderFilteredResults();" class="accent-emerald-500 mr-1" />콜옵션 우위</label>
-            <label class="filter-chip"><input type="checkbox" id="fltSector" onchange="saveSettings(); renderFilteredResults();" class="accent-emerald-500 mr-1" />섹터 강세</label>
-            <label class="filter-chip"><input type="checkbox" id="fltInsider" onchange="saveSettings(); renderFilteredResults();" class="accent-emerald-500 mr-1" />🏛 SEC 내부자매수</label>
-            <label class="filter-chip"><input type="checkbox" id="fltGap" onchange="saveSettings(); renderFilteredResults();" class="accent-emerald-500 mr-1" />🌅 갭상승 +2%↑</label>
-            <label class="filter-chip"><input type="checkbox" id="fltNearPb" onchange="saveSettings(); renderFilteredResults();" class="accent-cyan-400 mr-1" />🎯 눌림목 근접(3%↓)</label>
-            <label class="filter-chip"><input type="checkbox" id="fltAligned" onchange="saveSettings(); renderFilteredResults();" class="accent-blue-400 mr-1" />📈 50·200 정배열</label>
-            <label class="filter-chip"><input type="checkbox" id="fltFund" onchange="saveSettings(); renderFilteredResults();" class="accent-emerald-500 mr-1" />💎 우량 실적</label>
-            <label class="filter-chip"><input type="checkbox" id="fltHigh52" onchange="saveSettings(); renderFilteredResults();" class="accent-amber-400 mr-1" />🏔 52주고점 근접</label>
-            <label class="filter-chip"><input type="checkbox" id="fltShort" onchange="saveSettings(); renderFilteredResults();" class="accent-pink-400 mr-1" />💥 공매도 15%↑</label>
+            <label class="filter-chip"><input type="checkbox" id="fltAligned" onchange="onFilterChanged(true)" class="accent-blue-400 mr-1" />📈 50·200 정배열 <span class="stage1-tag">전수</span></label>
+            <label class="filter-chip"><input type="checkbox" id="fltPoc" onchange="onFilterChanged(true)" class="accent-emerald-500 mr-1" />POC 지지 <span class="stage1-tag">전수</span></label>
+            <label class="filter-chip"><input type="checkbox" id="fltRvol" onchange="onFilterChanged(true)" class="accent-emerald-500 mr-1" />RVOL 1.5x↑ <span class="stage1-tag">전수</span></label>
+            <label class="filter-chip"><input type="checkbox" id="fltSqueeze" onchange="onFilterChanged(true)" class="accent-emerald-500 mr-1" />TTM 스퀴즈 <span class="stage1-tag">전수</span></label>
+            <label class="filter-chip"><input type="checkbox" id="fltNearPb" onchange="onFilterChanged(true)" class="accent-cyan-400 mr-1" />🎯 눌림목 근접(3%↓) <span class="stage1-tag">전수</span></label>
+            <label class="filter-chip"><input type="checkbox" id="fltHigh52" onchange="onFilterChanged(true)" class="accent-amber-400 mr-1" />🏔 52주고점 근접 <span class="stage1-tag">전수</span></label>
+            <label class="filter-chip"><input type="checkbox" id="fltGap" onchange="onFilterChanged(true)" class="accent-emerald-500 mr-1" />🌅 갭상승 +2%↑ <span class="stage1-tag">전수</span></label>
+            <label class="filter-chip"><input type="checkbox" id="fltNoBlackout" onchange="onFilterChanged(false)" class="accent-emerald-500 mr-1" />어닝 차단 제외</label>
+            <label class="filter-chip"><input type="checkbox" id="fltVwap" onchange="onFilterChanged(false)" class="accent-emerald-500 mr-1" />VWAP 상회</label>
+            <label class="filter-chip"><input type="checkbox" id="fltOptions" onchange="onFilterChanged(false)" class="accent-emerald-500 mr-1" />콜옵션 우위</label>
+            <label class="filter-chip"><input type="checkbox" id="fltSector" onchange="onFilterChanged(false)" class="accent-emerald-500 mr-1" />섹터 강세</label>
+            <label class="filter-chip"><input type="checkbox" id="fltFund" onchange="onFilterChanged(false)" class="accent-emerald-500 mr-1" />💎 우량 실적</label>
+            <label class="filter-chip"><input type="checkbox" id="fltInsider" onchange="onFilterChanged(false)" class="accent-emerald-500 mr-1" />🏛 SEC 내부자매수</label>
+            <label class="filter-chip"><input type="checkbox" id="fltShort" onchange="onFilterChanged(false)" class="accent-pink-400 mr-1" />💥 공매도 15%↑</label>
           </div>
         </div>
 
@@ -255,52 +262,169 @@
         </div>
       </div>
 
-      <!-- 결과 개수 + 정렬 옵션 -->
-      <div class="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-400">
-        <span id="matchCountText">스캔 대기 중...</span>
-        <div class="flex items-center gap-2">
-          <span class="text-[11px]">정렬:</span>
-          <select id="sortOrderSelect" onchange="saveSettings(); renderFilteredResults();"
-            class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-200">
-            <option value="score">점수 높은순</option>
-            <option value="pullback">🎯 눌림목 가까운순</option>
-            <option value="rvol">🔥 거래량(RVOL)순</option>
-            <option value="change">📈 당일 상승률순</option>
-          </select>
+      <!-- 1단계 전수 HTS 조건검색 일치 종목 전체 요약 박스 -->
+      <div id="funnelMatchBox" class="hidden bg-slate-900 border border-emerald-500/35 rounded-2xl p-3.5 space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div id="funnelMatchTitle" class="text-xs font-bold text-emerald-300">-</div>
+          <div class="flex items-center gap-1.5">
+            <button id="loadMoreMatchedBtn" onclick="scanOverflowMatched()" class="hidden bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-bold px-2.5 py-1 rounded-lg transition">
+              ➕ 다음 일치 종목 추가 분석
+            </button>
+          </div>
+        </div>
+        <div id="funnelMatchChips" class="flex flex-wrap gap-1 text-[11px] font-mono"></div>
+      </div>
+
+      <!-- 4번 기능: 다가오는 실적 발표(D-14 이내) 모아보기 -->
+      <div id="upcomingEarningsBox" class="hidden bg-slate-900 border border-amber-500/35 rounded-2xl p-3 space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+            <span>📅 다가오는 실적 발표 (D-14 이내)</span>
+            <span id="upcomingEarningsCount" class="font-mono text-[11px] bg-amber-500/20 text-amber-200 px-2 py-0.5 rounded-full">0</span>
+          </div>
+          <span class="text-[10px] text-slate-400">종목 터치 시 차트·일정 확인 (빨강=D-3 차단 / 주황=1주 내 주의)</span>
+        </div>
+        <div id="upcomingEarningsList" class="flex flex-wrap gap-1.5 text-xs font-mono"></div>
+      </div>
+
+      <!-- 결과 보기 전환 바 (대규모 전수 스캔 시 자동 표시: 1단계 전수 전체 vs 2단계 정밀 분석) -->
+      <div id="resultViewToggleBar" class="hidden bg-slate-900 border border-slate-700 rounded-2xl p-2 flex flex-wrap items-center justify-between gap-2">
+        <div class="inline-flex bg-slate-950 p-1 rounded-xl border border-slate-800 gap-1 w-full sm:w-auto">
+          <button id="subTabPrescanBtn" onclick="switchResultSubTab('prescan')"
+            class="flex-1 sm:flex-initial px-3 py-2 rounded-lg text-xs font-bold transition">
+            📋 1단계 전수 전체 (<span id="prescanTabCount">0</span>)
+          </button>
+          <button id="subTabDeepBtn" onclick="switchResultSubTab('deep')"
+            class="flex-1 sm:flex-initial px-3 py-2 rounded-lg text-xs font-bold transition">
+            🔬 2단계 정밀 분석 (<span id="deepTabCount">0</span>)
+          </button>
+        </div>
+        <div class="text-[11px] text-slate-400 px-1">
+          전수 목록에서 아무 종목이나 터치하면 2초 만에 정밀 분석 + 차트가 열립니다
         </div>
       </div>
 
-      <section id="mobileCardsContainer" class="lg:hidden space-y-3">
-        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-400">
-          데이터를 불러오는 중입니다... (최초 10~20초 소요)
+      <!-- ========================================================= -->
+      <!-- SUB-VIEW A: 1단계 전수 전체 목록 (565종목 / 일치 종목 전체, 잘림 없음) -->
+      <!-- ========================================================= -->
+      <div id="prescanAllView" class="hidden space-y-3">
+        <div class="bg-slate-900 border border-sky-500/35 rounded-2xl p-3 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div id="prescanAllSummary" class="text-xs font-bold text-sky-300">전수 목록 준비 중...</div>
+            <button id="deepAnalyzeFilteredBtn" onclick="deepAnalyzeCurrentPrescanTop()"
+              class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-3 py-1.5 rounded-lg transition">
+              🔬 현재 목록 상위 정밀 채점
+            </button>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+            <div class="sm:col-span-6">
+              <input id="prescanSearchInput" type="text" placeholder="🔍 티커 검색 (예: NVDA, PLTR, AAPL)"
+                oninput="prescanVisibleLimit = 60; renderPrescanAllView();"
+                class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs font-mono focus:outline-none focus:border-sky-500" />
+            </div>
+            <div class="sm:col-span-6 flex items-center justify-end gap-2 text-xs">
+              <span class="text-slate-400 text-[11px] shrink-0">전수 정렬:</span>
+              <select id="prescanSortSelect" onchange="prescanVisibleLimit = 60; renderPrescanAllView();"
+                class="w-full sm:w-auto bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200">
+                <option value="fast_score">1차 선별점수순</option>
+                <option value="rs_alpha">SPY 상대강도(RS)순</option>
+                <option value="rvol">🔥 거래량(RVOL)순</option>
+                <option value="change_pct">📈 당일 상승률순</option>
+                <option value="pct_from_52w">🏔 52주고점 가까운순</option>
+              </select>
+            </div>
+          </div>
         </div>
-      </section>
 
-      <section class="hidden lg:block bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
-        <div class="overflow-x-auto">
-          <table class="w-full text-left border-collapse text-sm">
-            <thead>
-              <tr class="bg-slate-800/70 text-slate-300 text-xs uppercase border-b border-slate-700">
-                <th class="p-3">종목 (클릭해 차트)</th>
-                <th class="p-3 text-right">현재가 / 장외</th>
-                <th class="p-3 text-center">점수</th>
-                <th class="p-3">6대 축 (레짐12/수급23/추세30/옵션12/실적10/이벤트13)</th>
-                <th class="p-3 text-right">추천 수량</th>
-                <th class="p-3 text-right">손절(SL) / 트레일링</th>
-                <th class="p-3 text-right">1차(+1R) / 최종(+2.5R)</th>
-                <th class="p-3">핵심 포착 사유 & 주의</th>
-              </tr>
-            </thead>
-            <tbody id="resultsBody" class="divide-y divide-slate-800">
-              <tr>
-                <td colspan="8" class="p-8 text-center text-slate-400">
-                  데이터를 불러오는 중입니다... (최초 10~20초 소요)
-                </td>
-              </tr>
-            </tbody>
-          </table>
+        <!-- 모바일용 전수 전체 리스트 -->
+        <div id="prescanMobileList" class="lg:hidden space-y-2"></div>
+
+        <!-- PC/태블릿용 전수 전체 테이블 -->
+        <div class="hidden lg:block bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr class="bg-slate-800/70 text-slate-300 uppercase border-b border-slate-700">
+                  <th class="p-2.5">순위 / 종목</th>
+                  <th class="p-2.5 text-right">현재가 (등락)</th>
+                  <th class="p-2.5 text-center">1차 점수</th>
+                  <th class="p-2.5 text-right">RVOL</th>
+                  <th class="p-2.5 text-right">RS 알파</th>
+                  <th class="p-2.5 text-right">52주 고점대비</th>
+                  <th class="p-2.5 text-right">POC / 20일선</th>
+                  <th class="p-2.5">핵심 시그널</th>
+                  <th class="p-2.5 text-center">정밀분석</th>
+                </tr>
+              </thead>
+              <tbody id="prescanTableBody" class="divide-y divide-slate-800"></tbody>
+            </table>
+          </div>
         </div>
-      </section>
+
+        <!-- 더 보기 / 전체 펼치기 컨트롤 -->
+        <div id="prescanPaginationWrap" class="hidden flex flex-wrap items-center justify-center gap-2 pt-1">
+          <button id="prescanLoadMoreBtn" onclick="showMorePrescanRows(60)"
+            class="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 text-xs font-bold px-4 py-2 rounded-xl transition">
+            ➕ 60종목 더 보기
+          </button>
+          <button onclick="showAllPrescanRows()"
+            class="bg-slate-900 hover:bg-slate-800 border border-slate-700 text-sky-300 text-xs font-semibold px-4 py-2 rounded-xl transition">
+            전체 모두 펼치기
+          </button>
+        </div>
+      </div>
+
+      <!-- ========================================================= -->
+      <!-- SUB-VIEW B: 2단계 기관 정밀 분석 결과 -->
+      <!-- ========================================================= -->
+      <div id="deepResultsView" class="space-y-3">
+        <!-- 결과 개수 + 정렬 옵션 -->
+        <div class="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-400">
+          <span id="matchCountText">스캔 대기 중...</span>
+          <div class="flex items-center gap-2">
+            <span class="text-[11px]">정렬:</span>
+            <select id="sortOrderSelect" onchange="saveSettings(); renderFilteredResults();"
+              class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-200">
+              <option value="score">점수 높은순</option>
+              <option value="pullback">🎯 눌림목 가까운순</option>
+              <option value="rvol">🔥 거래량(RVOL)순</option>
+              <option value="change">📈 당일 상승률순</option>
+            </select>
+          </div>
+        </div>
+
+        <section id="mobileCardsContainer" class="lg:hidden space-y-3">
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-400">
+            데이터를 불러오는 중입니다... (최초 10~20초 소요)
+          </div>
+        </section>
+
+        <section class="hidden lg:block bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr class="bg-slate-800/70 text-slate-300 text-xs uppercase border-b border-slate-700">
+                  <th class="p-3">종목 (클릭해 차트)</th>
+                  <th class="p-3 text-right">현재가 / 장외</th>
+                  <th class="p-3 text-center">점수</th>
+                  <th class="p-3">6대 축 (레짐12/수급23/추세30/옵션12/실적10/이벤트13)</th>
+                  <th class="p-3 text-right">추천 수량</th>
+                  <th class="p-3 text-right">손절(SL) / 트레일링</th>
+                  <th class="p-3 text-right">1차(+1R) / 최종(+2.5R)</th>
+                  <th class="p-3">핵심 포착 사유 & 주의</th>
+                </tr>
+              </thead>
+              <tbody id="resultsBody" class="divide-y divide-slate-800">
+                <tr>
+                  <td colspan="8" class="p-8 text-center text-slate-400">
+                    데이터를 불러오는 중입니다... (최초 10~20초 소요)
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
     </div>
 
     <!-- TAB 2: 매매일지 · 실시간 손익 · 점수대별 승률 통계 -->
@@ -351,6 +475,15 @@
       </section>
     </div>
 
+  </div>
+
+  <!-- 개별 종목 즉시 정밀 분석 로딩 오버레이 (전수 목록에서 종목 터치 시 2초 작동) -->
+  <div id="singleAnalyzeOverlay" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+    <div class="bg-slate-900 border border-sky-500/50 rounded-2xl px-6 py-5 max-w-sm w-full text-center space-y-2.5 shadow-2xl">
+      <div class="text-2xl animate-pulse">🔬</div>
+      <div id="singleAnalyzeTitle" class="text-sm font-bold text-white font-mono">정밀 분석 중...</div>
+      <div class="text-xs text-slate-400">5분봉 VWAP · 옵션 수급 · 기업 실적 · 어닝 · SEC · 눌림목 계산 중</div>
+    </div>
   </div>
 
   <!-- 차트 + 매매일지 진입 기록 모달 (모바일 전체화면 + 상단 이전화면 버튼) -->
@@ -500,6 +633,17 @@
       color: #6ee7b7;
       font-weight: 600;
     }
+    .stage1-tag {
+      margin-left: 4px;
+      font-size: 9px;
+      line-height: 1;
+      padding: 2px 4px;
+      border-radius: 4px;
+      background: rgba(14, 165, 233, 0.18);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      color: #7dd3fc;
+      font-weight: 700;
+    }
   </style>
 
   <script>
@@ -527,6 +671,13 @@
     let activeScanRunId = 0;
     let isScanningNow = false;
     let activeWatchGroupNum = 1;
+    let lastFunnelMatchedTickers = [];
+    let lastFunnelDeepCount = 0;
+    let lastFunnelRegime = null;
+    let lastPrescanAllItems = [];
+    let lastPrescanModeLabel = "";
+    let activeResultSubTab = "deep";
+    let prescanVisibleLimit = 60;
 
     function escapeHtml(str) {
       return String(str ?? "")
@@ -634,6 +785,549 @@
         .forEach(id => { document.getElementById(id).checked = false; });
       saveSettings();
       renderFilteredResults();
+      if (lastPrescanAllItems.length > 0) {
+        prescanVisibleLimit = 60;
+        renderPrescanAllView();
+      } else if (isFunnelMode(activeMode) && !isScanningNow) {
+        document.getElementById("funnelRescanBtn").classList.remove("hidden");
+      }
+    }
+
+    function isFunnelMode(mode) {
+      return ["sp500", "nasdaq100", "us_max"].includes(mode);
+    }
+
+    function onFilterChanged(isStage1Filter) {
+      saveSettings();
+      renderFilteredResults();
+      if (isStage1Filter && lastPrescanAllItems.length > 0) {
+        prescanVisibleLimit = 60;
+        renderPrescanAllView();
+      }
+      if (isStage1Filter && isFunnelMode(activeMode) && !isScanningNow && lastPrescanAllItems.length === 0) {
+        document.getElementById("funnelRescanBtn").classList.remove("hidden");
+      }
+    }
+
+    function onFunnelFocusChanged() {
+      saveSettings();
+      if (lastPrescanAllItems.length > 0) {
+        prescanVisibleLimit = 60;
+        renderPrescanAllView();
+      }
+    }
+
+    function switchResultSubTab(tab) {
+      activeResultSubTab = tab;
+      const isPrescan = tab === "prescan";
+      document.getElementById("prescanAllView").classList.toggle("hidden", !isPrescan);
+      document.getElementById("deepResultsView").classList.toggle("hidden", isPrescan);
+
+      document.getElementById("subTabPrescanBtn").className = isPrescan
+        ? "flex-1 sm:flex-initial px-3 py-2 rounded-lg text-xs font-bold bg-sky-600 text-white transition"
+        : "flex-1 sm:flex-initial px-3 py-2 rounded-lg text-xs font-bold text-slate-400 hover:text-white transition";
+      document.getElementById("subTabDeepBtn").className = !isPrescan
+        ? "flex-1 sm:flex-initial px-3 py-2 rounded-lg text-xs font-bold bg-emerald-600 text-white transition"
+        : "flex-1 sm:flex-initial px-3 py-2 rounded-lg text-xs font-bold text-slate-400 hover:text-white transition";
+
+      if (isPrescan) {
+        renderPrescanAllView();
+      }
+    }
+
+    function getFilteredPrescanItems() {
+      const focus = document.getElementById("funnelFocusSelect").value || "balanced";
+      const activeStage1 = getActiveStage1Filters();
+      const searchQ = (document.getElementById("prescanSearchInput").value || "").trim().toUpperCase();
+      const sortKey = document.getElementById("prescanSortSelect").value || "fast_score";
+
+      let items = lastPrescanAllItems.map(item => ({
+        ...item,
+        fast_score: (item.scores && item.scores[focus] !== undefined) ? item.scores[focus] : (item.fast_score || 0),
+      }));
+
+      if (activeStage1.length > 0) {
+        items = items.filter(item => activeStage1.every(f => Boolean(item[f.key])));
+      }
+      if (searchQ) {
+        items = items.filter(item => item.ticker.includes(searchQ));
+      }
+
+      items.sort((a, b) => {
+        if (sortKey === "rs_alpha") return (b.rs_alpha || 0) - (a.rs_alpha || 0);
+        if (sortKey === "rvol") return (b.rvol || 0) - (a.rvol || 0);
+        if (sortKey === "change_pct") return (b.change_pct || 0) - (a.change_pct || 0);
+        if (sortKey === "pct_from_52w") return (b.pct_from_52w || -999) - (a.pct_from_52w || -999);
+        return (b.fast_score - a.fast_score) || ((b.rs_alpha || 0) - (a.rs_alpha || 0));
+      });
+      return { items, activeStage1 };
+    }
+
+    function showMorePrescanRows(step) {
+      prescanVisibleLimit += step;
+      renderPrescanAllView();
+    }
+
+    function showAllPrescanRows() {
+      prescanVisibleLimit = Math.max(1000, lastPrescanAllItems.length);
+      renderPrescanAllView();
+    }
+
+    function renderPrescanAllView() {
+      const toggleBar = document.getElementById("resultViewToggleBar");
+      if (!lastPrescanAllItems.length) {
+        toggleBar.classList.add("hidden");
+        document.getElementById("prescanAllView").classList.add("hidden");
+        document.getElementById("deepResultsView").classList.remove("hidden");
+        return;
+      }
+
+      toggleBar.classList.remove("hidden");
+      const { items, activeStage1 } = getFilteredPrescanItems();
+      const deepCnt = lastScanData && lastScanData.results ? lastScanData.results.length : 0;
+
+      document.getElementById("prescanTabCount").textContent = String(items.length);
+      document.getElementById("deepTabCount").textContent = String(deepCnt);
+
+      const condDesc = activeStage1.length
+        ? `[${activeStage1.map(f => f.label).join(" + ")}] 일치 ${items.length}종목 / 전체 ${lastPrescanAllItems.length}종목`
+        : `${lastPrescanModeLabel} 전체 ${items.length}종목 표시 (필터 체크 시 즉시 거르기)`;
+      document.getElementById("prescanAllSummary").textContent = `📋 ${condDesc}`;
+
+      const rawTopN = document.getElementById("funnelTopNSelect").value;
+          const topN = rawTopN === "0" ? 0 : (Number(rawTopN) || 24);
+      const batchN = Math.min(topN > 0 ? topN : 16, items.length);
+      const deepBtn = document.getElementById("deepAnalyzeFilteredBtn");
+      if (items.length > 0) {
+        deepBtn.textContent = `🔬 현재 목록 상위 ${batchN}개 정밀 채점`;
+        deepBtn.classList.remove("hidden");
+      } else {
+        deepBtn.classList.add("hidden");
+      }
+
+      const mobileEl = document.getElementById("prescanMobileList");
+      const tbodyEl = document.getElementById("prescanTableBody");
+      const pageWrap = document.getElementById("prescanPaginationWrap");
+      mobileEl.innerHTML = "";
+      tbodyEl.innerHTML = "";
+
+      if (!items.length) {
+        const msg = "현재 체크된 전수 조건(또는 검색어)에 맞는 종목이 없습니다. 조건을 일부 해제해 보세요.";
+        mobileEl.innerHTML = `<div class="bg-slate-900 border border-slate-800 rounded-xl p-6 text-center text-xs text-slate-400">${msg}</div>`;
+        tbodyEl.innerHTML = `<tr><td colspan="9" class="p-6 text-center text-slate-400">${msg}</td></tr>`;
+        pageWrap.classList.add("hidden");
+        return;
+      }
+
+      const slice = items.slice(0, prescanVisibleLimit);
+      slice.forEach((item, idx) => {
+        const deepObj = scanResultsMap[item.ticker];
+        const chgCls = item.change_pct >= 0 ? "text-emerald-400" : "text-rose-400";
+        const scoreCls = item.fast_score >= 70
+          ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/50"
+          : item.fast_score >= 50
+            ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
+            : "bg-slate-800 text-slate-300 border-slate-700";
+
+        const sigs = [];
+        if (deepObj) sigs.push(`<span class="px-1.5 py-0.5 rounded bg-emerald-600/30 text-emerald-200 border border-emerald-500/50 font-bold">✅ 정밀 ${deepObj.total_score}점</span>`);
+        if (item.ma_aligned) sigs.push(`<span class="px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 border border-blue-500/40">📈 정배열</span>`);
+        if (item.squeeze_state === "FIRED_UP") sigs.push(`<span class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">🔥 스퀴즈돌파</span>`);
+        else if (item.squeeze_state === "SQUEEZE_ON") sigs.push(`<span class="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/40">⚡ 스퀴즈</span>`);
+        if (item.near_pullback) sigs.push(`<span class="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">🎯 눌림근접</span>`);
+        if (item.rvol_surge) sigs.push(`<span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-700/60">RVOL ${item.rvol}x</span>`);
+        if (item.above_poc) sigs.push(`<span class="px-1.5 py-0.5 rounded bg-purple-950/70 text-purple-300 border border-purple-700/50">POC지지</span>`);
+        if (item.gap_up) sigs.push(`<span class="px-1.5 py-0.5 rounded bg-teal-500/20 text-teal-300 border border-teal-500/40">🌅 갭+${item.open_gap_pct}%</span>`);
+        const sigsHtml = sigs.join(" ");
+
+        // 모바일 컴팩트 카드
+        const mCard = document.createElement("div");
+        mCard.className = (deepObj ? "border-emerald-500/45 bg-emerald-950/15" : "border-slate-800 bg-slate-900") +
+          " border rounded-xl p-3 space-y-1.5 active:scale-[0.99] transition cursor-pointer";
+        mCard.onclick = () => inspectAndOpenModal(item.ticker);
+        mCard.innerHTML = `
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 font-mono">
+              <span class="text-[11px] text-slate-500 w-6">#${idx + 1}</span>
+              <span class="font-bold text-sm text-white">${item.ticker}</span>
+              <span class="text-xs text-slate-200">$${item.price.toFixed(2)}</span>
+              <span class="text-xs ${chgCls}">${item.change_pct >= 0 ? '+' : ''}${item.change_pct}%</span>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <span class="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold border ${scoreCls}">1차 ${item.fast_score}</span>
+              <span class="text-[11px] font-semibold text-sky-300">${deepObj ? '차트 ▸' : '정밀 ▸'}</span>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center justify-between text-[11px] font-mono text-slate-400">
+            <span>RVOL ${item.rvol}x · RS ${item.rs_alpha >= 0 ? '+' : ''}${item.rs_alpha}% · 52W ${item.pct_from_52w}%</span>
+            <span>${item.poc ? `POC $${item.poc}` : ''}</span>
+          </div>
+          <div class="flex flex-wrap gap-1 text-[10px]">${sigsHtml || '<span class="text-slate-500">특이 시그널 없음</span>'}</div>
+        `;
+        mobileEl.appendChild(mCard);
+
+        // PC 테이블 행
+        const tr = document.createElement("tr");
+        tr.className = (deepObj ? "bg-emerald-950/15 hover:bg-emerald-950/30" : "hover:bg-slate-800/50") + " cursor-pointer transition";
+        tr.onclick = () => inspectAndOpenModal(item.ticker);
+        tr.innerHTML = `
+          <td class="p-2.5 font-mono">
+            <span class="text-slate-500 mr-1.5">#${idx + 1}</span>
+            <span class="font-bold text-sm text-white">${item.ticker}</span>
+          </td>
+          <td class="p-2.5 text-right font-mono">
+            <span class="text-white font-semibold">$${item.price.toFixed(2)}</span>
+            <span class="ml-1 ${chgCls}">${item.change_pct >= 0 ? '+' : ''}${item.change_pct}%</span>
+          </td>
+          <td class="p-2.5 text-center">
+            <span class="px-2 py-0.5 rounded-full font-mono font-bold border ${scoreCls}">${item.fast_score}</span>
+          </td>
+          <td class="p-2.5 text-right font-mono ${item.rvol >= 1.5 ? 'text-emerald-300 font-bold' : 'text-slate-300'}">${item.rvol}x</td>
+          <td class="p-2.5 text-right font-mono ${item.rs_alpha >= 0 ? 'text-emerald-300' : 'text-rose-300'}">${item.rs_alpha >= 0 ? '+' : ''}${item.rs_alpha}%</td>
+          <td class="p-2.5 text-right font-mono ${item.pct_from_52w >= -15 ? 'text-amber-300' : 'text-slate-400'}">${item.pct_from_52w}%</td>
+          <td class="p-2.5 text-right font-mono text-slate-400">${item.poc ? `$${item.poc}` : '-'} / ${item.ma20 ? `$${item.ma20}` : '-'}</td>
+          <td class="p-2.5"><div class="flex flex-wrap gap-1 text-[10px]">${sigsHtml || '-'}</div></td>
+          <td class="p-2.5 text-center">
+            <button class="px-2.5 py-1 rounded-lg font-bold text-[11px] ${deepObj ? 'bg-emerald-600 text-white' : 'bg-sky-600/80 hover:bg-sky-500 text-white'}">
+              ${deepObj ? `차트 (${deepObj.total_score}점)` : '🔬 즉시 분석'}
+            </button>
+          </td>
+        `;
+        tbodyEl.appendChild(tr);
+      });
+
+      const remain = items.length - slice.length;
+      if (remain > 0) {
+        document.getElementById("prescanLoadMoreBtn").textContent = `➕ 60종목 더 보기 (${remain}종목 남음)`;
+        pageWrap.classList.remove("hidden");
+      } else {
+        pageWrap.classList.add("hidden");
+      }
+    }
+
+    async function inspectAndOpenModal(ticker) {
+      if (scanResultsMap[ticker]) {
+        openChartModal(ticker);
+        return;
+      }
+
+      const overlay = document.getElementById("singleAnalyzeOverlay");
+      document.getElementById("singleAnalyzeTitle").textContent = `[${ticker}] 기관 정밀 분석 중...`;
+      overlay.classList.remove("hidden");
+      overlay.classList.add("flex");
+
+      try {
+        const held = document.getElementById("heldInput").value;
+        const equity = document.getElementById("equityInput").value;
+        const risk = document.getElementById("riskInput").value;
+        const includeSec = document.getElementById("includeSec").checked;
+
+        const params = new URLSearchParams({
+          tickers: ticker,
+          held,
+          equity,
+          risk_pct: risk,
+          include_sec: String(includeSec),
+        });
+        const res = await fetch(`/api/scan_batch?${params.toString()}`);
+        if (!res.ok) throw new Error("Single analyze failed");
+        const data = await res.json();
+        const item = (data.results || []).find(x => x.ticker === ticker) || (data.results || [])[0];
+        if (!item) {
+          alert(`[${ticker}] 데이터를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.`);
+          return;
+        }
+
+        scanResultsMap[item.ticker] = item;
+        livePricesMap[item.ticker] = item.price;
+
+        if (!lastScanData) {
+          lastScanData = { updated_at: data.updated_at, regime: data.regime, results: [item] };
+        } else {
+          const existsIdx = (lastScanData.results || []).findIndex(x => x.ticker === item.ticker);
+          if (existsIdx >= 0) lastScanData.results[existsIdx] = item;
+          else lastScanData.results.push(item);
+        }
+
+        renderFilteredResults();
+        renderPrescanAllView();
+        openChartModal(item.ticker);
+      } catch (e) {
+        alert(`[${ticker}] 분석 중 통신 지연이 발생했습니다. 다시 터치해 주세요.`);
+      } finally {
+        overlay.classList.add("hidden");
+        overlay.classList.remove("flex");
+      }
+    }
+
+    async function deepAnalyzeCurrentPrescanTop() {
+      if (isScanningNow || !lastPrescanAllItems.length) return;
+      const { items } = getFilteredPrescanItems();
+      if (!items.length) return;
+
+      const selectedN = Number(document.getElementById("funnelTopNSelect").value);
+      const targetN = selectedN > 0 ? selectedN : 16;
+      const targetTickers = items.slice(0, targetN).map(x => x.ticker);
+
+      const runId = ++activeScanRunId;
+      isScanningNow = true;
+      const btn = document.getElementById("scanBtn");
+      const cancelBtn = document.getElementById("cancelScanBtn");
+      const progWrap = document.getElementById("scanProgressWrap");
+      const progBar = document.getElementById("scanProgressBar");
+      const progText = document.getElementById("scanProgressText");
+      const progPct = document.getElementById("scanProgressPct");
+      const statusText = document.getElementById("statusText");
+
+      btn.disabled = true;
+      btn.textContent = "정밀 분석 중...";
+      cancelBtn.classList.remove("hidden");
+      progWrap.classList.remove("hidden");
+      progBar.className = "h-full bg-emerald-500 transition-all duration-300";
+      progBar.style.width = "5%";
+
+      const held = document.getElementById("heldInput").value;
+      const equity = document.getElementById("equityInput").value;
+      const risk = document.getElementById("riskInput").value;
+      const includeSec = document.getElementById("includeSec").checked;
+      const aggregated = [];
+      const BATCH_SIZE = 8;
+      let done = 0;
+
+      try {
+        for (let i = 0; i < targetTickers.length; i += BATCH_SIZE) {
+          if (runId !== activeScanRunId) return;
+          const chunk = targetTickers.slice(i, i + BATCH_SIZE);
+          progText.textContent = `[선택 목록 정밀 채점]: ${chunk.join(", ")}`;
+          try {
+            const bParams = new URLSearchParams({
+              tickers: chunk.join(","),
+              held,
+              equity,
+              risk_pct: risk,
+              include_sec: String(includeSec),
+            });
+            const bRes = await fetch(`/api/scan_batch?${bParams.toString()}`);
+            if (bRes.ok) {
+              const bData = await bRes.json();
+              (bData.results || []).forEach(item => {
+                scanResultsMap[item.ticker] = item;
+                livePricesMap[item.ticker] = item.price;
+                if (!aggregated.some(x => x.ticker === item.ticker)) aggregated.push(item);
+              });
+            }
+          } catch (e) {}
+          done = Math.min(targetTickers.length, i + chunk.length);
+          const pct = Math.round((done / targetTickers.length) * 100);
+          progBar.style.width = `${pct}%`;
+          progPct.textContent = `${done}/${targetTickers.length} (${pct}%)`;
+        }
+
+        if (runId !== activeScanRunId) return;
+        lastScanData = {
+          updated_at: lastScanData ? lastScanData.updated_at : "",
+          regime: lastFunnelRegime || (lastScanData ? lastScanData.regime : null),
+          results: aggregated,
+        };
+        renderFilteredResults();
+        renderPrescanAllView();
+        switchResultSubTab("deep");
+        statusText.textContent = `선택 목록 상위 ${aggregated.length}종목 정밀 채점 완료`;
+      } finally {
+        if (runId === activeScanRunId) {
+          isScanningNow = false;
+          btn.disabled = false;
+          btn.textContent = "즉시 스캔";
+          cancelBtn.classList.add("hidden");
+          setTimeout(() => {
+            if (!isScanningNow) progWrap.classList.add("hidden");
+          }, 1000);
+        }
+      }
+    }
+
+    function getActiveStage1Filters() {
+      const checks = [
+        { id: "fltAligned", key: "ma_aligned", label: "50·200 정배열" },
+        { id: "fltPoc", key: "above_poc", label: "POC 지지" },
+        { id: "fltRvol", key: "rvol_surge", label: "RVOL 1.5x↑" },
+        { id: "fltSqueeze", key: "squeeze_active", label: "TTM 스퀴즈" },
+        { id: "fltNearPb", key: "near_pullback", label: "눌림목 근접" },
+        { id: "fltHigh52", key: "near_52w_high", label: "52주고점 근접" },
+        { id: "fltGap", key: "gap_up", label: "시가 갭상승 +2%↑" },
+      ];
+      return checks.filter(c => document.getElementById(c.id).checked);
+    }
+
+    function renderFunnelMatchBox(modeLabel, totalAnalyzed, activeFilters, matchedItems, analyzedCount) {
+      const box = document.getElementById("funnelMatchBox");
+      const titleEl = document.getElementById("funnelMatchTitle");
+      const chipsEl = document.getElementById("funnelMatchChips");
+      const moreBtn = document.getElementById("loadMoreMatchedBtn");
+
+      if (!activeFilters.length) {
+        box.classList.add("hidden");
+        return;
+      }
+
+      const condText = activeFilters.map(f => f.label).join(" + ");
+      const matchedCount = matchedItems.length;
+      titleEl.textContent = `🔎 전수 조건검색: ${modeLabel} ${totalAnalyzed}종목 중 [${condText}] 일치 ${matchedCount}종목 발견 (${analyzedCount}종목 정밀분석)`;
+
+      if (matchedCount === 0) {
+        chipsEl.innerHTML = `<span class="text-amber-300 font-sans">선택한 조건을 모두 만족하는 종목이 없습니다. 조건을 일부 해제하고 다시 스캔해 보세요.</span>`;
+        moreBtn.classList.add("hidden");
+        box.classList.remove("hidden");
+        return;
+      }
+
+      const maxDisplay = 60;
+      const shown = matchedItems.slice(0, maxDisplay);
+      chipsEl.innerHTML = shown.map((item, idx) => {
+        const isDeep = idx < analyzedCount;
+        if (isDeep) {
+          return `<button onclick="openChartModal('${item.ticker}')" class="px-2 py-0.5 rounded-md bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-600/60 text-emerald-200 font-semibold transition" title="정밀분석 완료 — 클릭해 차트 보기">${item.ticker}</button>`;
+        }
+        return `<button onclick="inspectAndOpenModal('${item.ticker}')" class="px-2 py-0.5 rounded-md bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-300 transition" title="터치 시 즉시 정밀분석 + 차트 열기">${item.ticker}</button>`;
+      }).join("") + (matchedCount > maxDisplay ? `<span class="text-slate-400 px-1.5 py-0.5">+${matchedCount - maxDisplay}종목 더</span>` : "");
+
+      const remaining = matchedCount - analyzedCount;
+      if (remaining > 0) {
+        moreBtn.textContent = `➕ 나머지 중 다음 ${Math.min(16, remaining)}종목 추가 분석`;
+        moreBtn.classList.remove("hidden");
+      } else {
+        moreBtn.classList.add("hidden");
+      }
+
+      box.classList.remove("hidden");
+    }
+
+    function quickInspectTicker(ticker) {
+      document.getElementById("tickersInput").value = ticker;
+      activeMode = "custom";
+      updateModeButtons("custom");
+      saveSettings();
+      runScan(true);
+    }
+
+    async function scanOverflowMatched() {
+      if (isScanningNow) return;
+      const nextSlice = lastFunnelMatchedTickers.slice(lastFunnelDeepCount, lastFunnelDeepCount + 16);
+      if (!nextSlice.length) return;
+
+      const runId = ++activeScanRunId;
+      isScanningNow = true;
+      const btn = document.getElementById("scanBtn");
+      const moreBtn = document.getElementById("loadMoreMatchedBtn");
+      const progWrap = document.getElementById("scanProgressWrap");
+      const progBar = document.getElementById("scanProgressBar");
+      const progText = document.getElementById("scanProgressText");
+      const progPct = document.getElementById("scanProgressPct");
+
+      btn.disabled = true;
+      moreBtn.disabled = true;
+      moreBtn.textContent = "추가 분석 중...";
+      progWrap.classList.remove("hidden");
+      progBar.className = "h-full bg-emerald-500 transition-all duration-300";
+
+      const held = document.getElementById("heldInput").value;
+      const equity = document.getElementById("equityInput").value;
+      const risk = document.getElementById("riskInput").value;
+      const includeSec = document.getElementById("includeSec").checked;
+      const aggregated = lastScanData ? [...(lastScanData.results || [])] : [];
+      const BATCH_SIZE = 8;
+      let done = 0;
+
+      try {
+        for (let i = 0; i < nextSlice.length; i += BATCH_SIZE) {
+          if (runId !== activeScanRunId) return;
+          const chunk = nextSlice.slice(i, i + BATCH_SIZE);
+          progText.textContent = `[추가 정밀분석]: ${chunk.join(", ")}`;
+          try {
+            const bParams = new URLSearchParams({
+              tickers: chunk.join(","),
+              held,
+              equity,
+              risk_pct: risk,
+              include_sec: String(includeSec),
+            });
+            const bRes = await fetch(`/api/scan_batch?${bParams.toString()}`);
+            if (bRes.ok) {
+              const bData = await bRes.json();
+              (bData.results || []).forEach(item => {
+                if (!scanResultsMap[item.ticker]) aggregated.push(item);
+                scanResultsMap[item.ticker] = item;
+                livePricesMap[item.ticker] = item.price;
+              });
+            }
+          } catch (e) {}
+          done = Math.min(nextSlice.length, i + chunk.length);
+          const pct = Math.round((done / nextSlice.length) * 100);
+          progBar.style.width = `${pct}%`;
+          progPct.textContent = `추가 ${done}/${nextSlice.length} (${pct}%)`;
+        }
+
+        lastFunnelDeepCount += nextSlice.length;
+        lastScanData = {
+          updated_at: lastScanData ? lastScanData.updated_at : "",
+          regime: lastFunnelRegime || (lastScanData ? lastScanData.regime : null),
+          results: aggregated,
+        };
+        renderFilteredResults();
+
+        const remaining = lastFunnelMatchedTickers.length - lastFunnelDeepCount;
+        if (remaining > 0) {
+          moreBtn.textContent = `➕ 나머지 중 다음 ${Math.min(16, remaining)}종목 추가 분석`;
+          moreBtn.classList.remove("hidden");
+        } else {
+          moreBtn.classList.add("hidden");
+        }
+      } finally {
+        isScanningNow = false;
+        btn.disabled = false;
+        moreBtn.disabled = false;
+        setTimeout(() => {
+          if (!isScanningNow) progWrap.classList.add("hidden");
+        }, 1000);
+      }
+    }
+
+    function renderUpcomingEarnings(results) {
+      const box = document.getElementById("upcomingEarningsBox");
+      const listEl = document.getElementById("upcomingEarningsList");
+      const cntEl = document.getElementById("upcomingEarningsCount");
+
+      if (!results || !results.length) {
+        box.classList.add("hidden");
+        return;
+      }
+
+      const upcoming = results
+        .filter(item => item.earnings && item.earnings.days_left !== null && item.earnings.days_left !== undefined && item.earnings.days_left >= 0 && item.earnings.days_left <= 14)
+        .sort((a, b) => a.earnings.days_left - b.earnings.days_left);
+
+      cntEl.textContent = `${upcoming.length}종목`;
+      if (!upcoming.length) {
+        listEl.innerHTML = `<span class="text-slate-400 font-sans text-[11px]">스캔된 종목 중 14일 이내 예정된 실적 발표가 없습니다. (어닝 리스크 안전)</span>`;
+        box.classList.remove("hidden");
+        return;
+      }
+
+      listEl.innerHTML = upcoming.map(item => {
+        const d = item.earnings.days_left;
+        const dateShort = item.earnings.earnings_date ? item.earnings.earnings_date.slice(5) : "";
+        let cls = "bg-sky-950/70 hover:bg-sky-900 border-sky-700/60 text-sky-200";
+        let icon = "📅";
+        if (d <= 3) {
+          cls = "bg-rose-950/85 hover:bg-rose-900 border-rose-500/70 text-rose-200 font-bold";
+          icon = "⛔";
+        } else if (d <= 7) {
+          cls = "bg-amber-950/80 hover:bg-amber-900 border-amber-500/60 text-amber-200 font-semibold";
+          icon = "⚠️";
+        }
+        return `<button onclick="openChartModal('${item.ticker}')" class="px-2.5 py-1 rounded-lg border transition ${cls}" title="${escapeHtml(item.earnings.msg)} — 클릭해 차트 보기">${icon} ${item.ticker} D-${d}${dateShort ? ` (${dateShort})` : ''}</button>`;
+      }).join("");
+      box.classList.remove("hidden");
     }
 
     function applyFilterPreset(presetName) {
@@ -653,6 +1347,12 @@
       }
       saveSettings();
       renderFilteredResults();
+      if (lastPrescanAllItems.length > 0) {
+        prescanVisibleLimit = 60;
+        renderPrescanAllView();
+      } else if (isFunnelMode(activeMode) && !isScanningNow) {
+        document.getElementById("funnelRescanBtn").classList.remove("hidden");
+      }
     }
 
     function getSavedWatchGroups() {
@@ -832,6 +1532,7 @@
         return;
       }
 
+      document.getElementById("funnelRescanBtn").classList.add("hidden");
       btn.disabled = true;
       btn.textContent = "스캔 중...";
       cancelBtn.classList.remove("hidden");
@@ -935,12 +1636,67 @@
           }
           breadthBox.classList.remove("hidden");
 
-          // 1차 고속 점수 상위 Top N 선별 (동점 시 RS 알파 + 거래량 우선)
-          prescanItems.sort((a, b) => (b.fast_score - a.fast_score) || ((b.rs_alpha || 0) - (a.rs_alpha || 0)));
-          deepTargetTickers = prescanItems.slice(0, topN).map(x => x.ticker);
-          stage1SummaryNote = ` (${totalAnalyzed}종목 전수 → Top ${deepTargetTickers.length} 정밀분석)`;
+          // 전체 1단계 전수 결과 메모리 보관 (565종목 전체 즉시 탐색/필터/터치 정밀분석용)
+          const modeLabel = modeNames[activeMode] || activeMode;
+          lastPrescanAllItems = prescanItems;
+          lastPrescanModeLabel = modeLabel;
+          prescanVisibleLimit = 60;
+
+          // 1단계 전수 HTS 조건검색 필터 직접 적용 (7대 전수 조건)
+          const activeStage1 = getActiveStage1Filters();
+          let candidateItems = prescanItems;
+          if (activeStage1.length > 0) {
+            candidateItems = prescanItems.filter(item => activeStage1.every(f => Boolean(item[f.key])));
+          }
+
+          // 일치 후보 중 1차 고속 점수 + RS 알파 순으로 Top N 정밀 채점 대상 선별
+          candidateItems.sort((a, b) => (b.fast_score - a.fast_score) || ((b.rs_alpha || 0) - (a.rs_alpha || 0)));
+          deepTargetTickers = topN > 0 ? candidateItems.slice(0, topN).map(x => x.ticker) : [];
+
+          lastFunnelMatchedTickers = candidateItems.map(x => x.ticker);
+          lastFunnelDeepCount = deepTargetTickers.length;
+          lastFunnelRegime = uniData.regime;
+
+          renderFunnelMatchBox(modeLabel, totalAnalyzed, activeStage1, candidateItems, deepTargetTickers.length);
+
+          // 1단계 전수 전체 보기 탭 즉시 활성화 및 갱신
+          if (topN === 0) {
+            lastScanData = { updated_at: uniData.updated_at, regime: uniData.regime, results: [] };
+            scanResultsMap = {};
+            renderUpcomingEarnings([]);
+            renderPrescanAllView();
+            switchResultSubTab("prescan");
+            progBar.style.width = "100%";
+            progPct.textContent = `1단계 완료 (${totalAnalyzed}종목)`;
+            statusText.textContent = `전수 스캔 완료: ${totalAnalyzed}종목 전체 목록 표시 (터치 시 즉시 정밀분석)`;
+            return;
+          }
+
+          if (activeStage1.length > 0 && candidateItems.length === 0) {
+            lastScanData = { updated_at: uniData.updated_at, regime: uniData.regime, results: [] };
+            renderFilteredResults();
+            renderUpcomingEarnings([]);
+            renderPrescanAllView();
+            switchResultSubTab("prescan");
+            statusText.textContent = `전수 검색 완료: ${totalAnalyzed}종목 중 조건 일치 0종목`;
+            return;
+          }
+
+          renderPrescanAllView();
+          switchResultSubTab("deep");
+          stage1SummaryNote = activeStage1.length > 0
+            ? ` (${totalAnalyzed}종목 전수 → 조건일치 ${candidateItems.length} → ${deepTargetTickers.length} 정밀분석)`
+            : ` (${totalAnalyzed}종목 전수 → Top ${deepTargetTickers.length} 정밀분석 · 전수탭에서 전체 보기)`;
         } else {
+          lastPrescanAllItems = [];
           breadthBox.classList.add("hidden");
+          document.getElementById("funnelMatchBox").classList.add("hidden");
+          document.getElementById("resultViewToggleBar").classList.add("hidden");
+          document.getElementById("prescanAllView").classList.add("hidden");
+          document.getElementById("deepResultsView").classList.remove("hidden");
+          activeResultSubTab = "deep";
+          lastFunnelMatchedTickers = [];
+          lastFunnelDeepCount = 0;
         }
 
         // ---------------------------------------------------------
@@ -1018,6 +1774,7 @@
 
         if (runId !== activeScanRunId) return;
         const warnTail = failedBatches > 0 ? ` (일부 ${failedBatches}묶음 지연 생략)` : "";
+        if (lastPrescanAllItems.length > 0) renderPrescanAllView();
         statusText.textContent = `완료: ${lastUpdatedAt}${stage1SummaryNote}${warnTail}`;
       } catch (err) {
         if (runId !== activeScanRunId) return;
@@ -1079,6 +1836,11 @@
       const badges = [];
       if (item.is_blackout) {
         badges.push(`<span class="text-[10px] bg-rose-600 text-white px-1.5 py-0.5 rounded font-bold">⛔ 어닝 D-${item.earnings.days_left}</span>`);
+      } else if (item.earnings && item.earnings.days_left !== null && item.earnings.days_left >= 4 && item.earnings.days_left <= 14) {
+        const eCls = item.earnings.days_left <= 7
+          ? "bg-amber-500/20 text-amber-300 border border-amber-500/50 font-semibold"
+          : "bg-slate-800 text-sky-300 border border-sky-700/50";
+        badges.push(`<span class="text-[10px] px-1.5 py-0.5 rounded ${eCls}">📅 어닝 D-${item.earnings.days_left}</span>`);
       }
       if (item.sec_insider && item.sec_insider.has_insider_buy) {
         badges.push(`<span class="text-[10px] bg-indigo-500/25 text-indigo-200 border border-indigo-400/50 px-1.5 py-0.5 rounded font-semibold">🏛 내부자매수</span>`);
@@ -1111,6 +1873,8 @@
     function renderFilteredResults() {
       if (!lastScanData) return;
       const all = lastScanData.results || [];
+      renderUpcomingEarnings(all);
+      document.getElementById("deepTabCount").textContent = String(all.length);
       const filtered = applyConditionFilters(all);
       const sortBy = document.getElementById("sortOrderSelect").value;
       filtered.sort((a, b) => {

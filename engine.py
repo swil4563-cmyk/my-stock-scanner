@@ -1449,11 +1449,13 @@ def _score_fast_single(symbol: str, df_sub: pd.DataFrame, spy_ret_20d: float) ->
         needed = ["High", "Low", "Close", "Volume"]
         if any(c not in df_sub.columns for c in needed):
             return None
-        df = df_sub[needed].dropna(subset=["Close"])
+        cols_to_take = ["Open"] + needed if "Open" in df_sub.columns else needed
+        df = df_sub[cols_to_take].dropna(subset=["Close"])
         if len(df) < 30:
             return None
 
         close_s = df["Close"]
+        open_s = df["Open"].fillna(close_s) if "Open" in df.columns else close_s
         high_s = df["High"].fillna(close_s)
         low_s = df["Low"].fillna(close_s)
         vol_s = df["Volume"].fillna(0)
@@ -1463,7 +1465,10 @@ def _score_fast_single(symbol: str, df_sub: pd.DataFrame, spy_ret_20d: float) ->
             return None
 
         prev_close = safe_float(close_s.iloc[-2], price)
+        open_today = safe_float(open_s.iloc[-1], price)
         change_pct = round(((price / prev_close) - 1) * 100, 2) if prev_close > 0 else 0.0
+        open_gap_pct = round(((open_today / prev_close) - 1) * 100, 2) if prev_close > 0 else 0.0
+        gap_up = bool(open_gap_pct >= 2.0)
 
         ma20 = safe_float(close_s.rolling(20).mean().iloc[-1], price)
         std20 = safe_float(close_s.rolling(20).std().iloc[-1], 0.0)
@@ -1490,6 +1495,7 @@ def _score_fast_single(symbol: str, df_sub: pd.DataFrame, spy_ret_20d: float) ->
 
         high_52w = safe_float(high_s.tail(252).max(), price)
         pct_from_52w = round(((price / high_52w) - 1) * 100, 1) if high_52w > 0 else 0.0
+        near_52w_high = bool(pct_from_52w >= -15.0)
 
         # 눌림목 근접 판별: 현재가가 20일선 또는 60일 매물대(POC) 바로 위 0~3.5% 이내에 위치
         dist_ma20 = ((price / ma20) - 1) * 100 if ma20 > 0 else 99.0
@@ -1567,6 +1573,9 @@ def _score_fast_single(symbol: str, df_sub: pd.DataFrame, spy_ret_20d: float) ->
             "ticker": symbol,
             "price": round(price, 2),
             "change_pct": change_pct,
+            "open_gap_pct": open_gap_pct,
+            "poc": poc_price,
+            "ma20": round(ma20, 2),
             "rvol": rvol,
             "rs_alpha": rs_alpha,
             "pct_from_52w": pct_from_52w,
@@ -1577,6 +1586,8 @@ def _score_fast_single(symbol: str, df_sub: pd.DataFrame, spy_ret_20d: float) ->
             "squeeze_state": squeeze_state,
             "rvol_surge": rvol_surge,
             "near_pullback": near_pullback,
+            "near_52w_high": near_52w_high,
+            "gap_up": gap_up,
             "scores": {
                 "balanced": s_bal,
                 "pullback": s_pb,
