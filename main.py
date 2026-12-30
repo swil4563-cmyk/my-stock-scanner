@@ -15,7 +15,7 @@ from engine import (
 
 BASE_DIR = Path(__file__).resolve().parent
 
-app = FastAPI(title="US Institutional Signal Terminal v9 MAX")
+app = FastAPI(title="US Institutional Swing Terminal v10 Lite")
 
 DEFAULT_WATCHLIST = [
     "NVDA", "AAPL", "MSFT", "META", "AMZN",

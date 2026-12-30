@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
-  <title>US Institutional Terminal v9 MAX</title>
+  <title>US Institutional Swing Terminal v10 Lite</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
 </head>
@@ -14,9 +14,9 @@
     <header class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
       <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
-          <h1 class="text-lg sm:text-xl font-bold tracking-tight text-white">US Institutional Terminal v9 MAX</h1>
+          <h1 class="text-lg sm:text-xl font-bold tracking-tight text-white">US Institutional Swing Terminal v10 Lite</h1>
           <p class="text-[11px] sm:text-xs text-slate-400 mt-0.5">
-            565종목 전수 전체 목록 보기 · 터치 시 즉시 정밀분석/차트 · 전수 HTS 필터 · 실적 D-14 · 매매일지
+            미국주 MAX(~560) 전수 탐색 · 주봉/일봉 차트 · 매수 차단(R:R 1:2) · 실적 D-14 · 경량 스캐너
           </p>
         </div>
         <div class="inline-flex bg-slate-950 p-1 rounded-xl border border-slate-800 self-start">
@@ -24,7 +24,7 @@
             class="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 text-white transition">
             🔍 조건검색 스캐너
           </button>
-          <button id="tabJournalBtn" onclick="switchMainTab('journal')"
+          <button id="tabJournalBtn" onclick="switchMainTab('journal')" style="display:none;"
             class="px-3.5 py-1.5 rounded-lg text-xs font-bold text-slate-400 hover:text-white transition">
             📒 매매일지 · 승률 (<span id="openTradesCount">0</span>)
           </button>

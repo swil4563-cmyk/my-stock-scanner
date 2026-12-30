@@ -533,11 +533,13 @@ def get_etf_return_20d(etf_symbol: str) -> float | None:
 
 
 def get_cached_company_profile(symbol: str, tk: yf.Ticker) -> dict:
-    """종목의 섹터·기초 펀더멘털(매출성장/영업이익률/선행PER)·공매도비율 1회 조회 및 6시간 캐시"""
+    """종목의 섹터·기초 펀더멘털·공매도비율 조회 (정상 값은 6시간 캐시, 빈 값은 2분 후 재시도)"""
     now = time.time()
     cached = _INFO_CACHE.get(symbol)
-    if cached and (now - cached[0]) < 21600:
-        return cached[1]
+    if cached:
+        ttl = 21600 if cached[1].get("_has_data") else 120
+        if (now - cached[0]) < ttl:
+            return cached[1]
 
     meta = {
         "sector": "",
@@ -580,6 +582,14 @@ def get_cached_company_profile(symbol: str, tk: yf.Ticker) -> dict:
     except Exception:
         pass
 
+    meta["_has_data"] = any(
+        meta.get(k) is not None
+        for k in ("rev_growth_pct", "op_margin_pct", "forward_pe", "short_float_pct")
+    )
+    if len(_INFO_CACHE) > 650:
+        oldest = sorted(_INFO_CACHE.items(), key=lambda kv: kv[1][0])[:100]
+        for k, _ in oldest:
+            _INFO_CACHE.pop(k, None)
     _INFO_CACHE[symbol] = (now, meta)
     return meta
 
@@ -1735,7 +1745,29 @@ def run_scan_batch(
                     _STOCK_CACHE.pop(k, None)
 
     combined = cached_results + fresh_results
-    combined.sort(key=lambda x: (not x["is_blackout"], x["total_score"]), reverse=True)
+    # v10 Lite: 점수와 매수 차단(R:R < 1:2, 어닝 임박, 가격/손절 불가) 분리 판정
+    for item in combined:
+        entry_p = float(item.get("price") or 0)
+        sl_p = float(item.get("stop_loss") or 0)
+        tp2_p = float(item.get("tp2") or 0)
+        risk = max(0.0, entry_p - sl_p)
+        reward = max(0.0, tp2_p - entry_p)
+        rr = round(reward / risk, 2) if risk > 0 else 0.0
+        item["rr_ratio"] = rr
+
+        block_reasons = []
+        if item.get("is_blackout"):
+            block_reasons.append("실적 발표 임박")
+        if risk <= 0 or sl_p <= 0:
+            block_reasons.append("손절가 산출 불가")
+        elif rr < 2.0:
+            block_reasons.append(f"손익비 부족 (1:{rr})")
+        if not item.get("session_tag"):
+            item["session_tag"] = "CLOSE_FALLBACK"
+        item["buy_blocked"] = len(block_reasons) > 0
+        item["block_reasons"] = block_reasons
+
+    combined.sort(key=lambda x: (not x["buy_blocked"], x["total_score"]), reverse=True)
     return {
         "updated_at": now_kst_str(),
         "regime": regime,
