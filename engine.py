@@ -1,6 +1,9 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+import gc
+from html.parser import HTMLParser
 import math
+import re
 import threading
 import time
 import xml.etree.ElementTree as ET
@@ -76,6 +79,239 @@ _INFO_CACHE: dict[str, tuple[float, dict]] = {}
 _ETF_RET_CACHE: dict[str, tuple[float, float]] = {}
 _SEC_LOCK = threading.Lock()
 _SEC_SEMAPHORE = threading.Semaphore(3)
+_REGIME_CACHE: tuple[float, dict] | None = None
+_HEATMAP_CACHE: tuple[float, list[dict]] | None = None
+_STOCK_CACHE: dict[tuple, tuple[float, dict]] = {}
+
+SECTOR_HEATMAP_LIST = [
+    ("SMH", "반도체"),
+    ("XLK", "기술"),
+    ("XLC", "통신"),
+    ("XLY", "경기소비"),
+    ("XLF", "금융"),
+    ("XLI", "산업재"),
+    ("XLV", "헬스케어"),
+    ("XLE", "에너지"),
+    ("XLP", "필수소비"),
+    ("XLU", "유틸리티"),
+    ("XLRE", "부동산"),
+]
+
+_FAST_CACHE: dict[str, tuple[float, dict]] = {}
+_WIKI_UNI_CACHE: dict[str, tuple[float, list[str]]] = {}
+
+# 내장 나스닥 100 전체 목록 (Wikipedia 장애 시 100% 자동 백업)
+NASDAQ100_FALLBACK = [
+    "AAPL","MSFT","NVDA","AMZN","META","AVGO","GOOGL","GOOG","TSLA","COST",
+    "NFLX","AMD","PEP","LIN","ADBE","CSCO","TMUS","QCOM","INTU","TXN",
+    "AMGN","ISRG","CMCSA","HON","AMAT","BKNG","VRTX","PANW","ADP","MU",
+    "GILD","ADI","SBUX","LRCX","REGN","MDLZ","KLAC","SNPS","CDNS","MELI",
+    "INTC","CRWD","CTAS","PYPL","MAR","ORLY","CSX","CEG","ASML","NXPI",
+    "MNST","ABNB","PCAR","FTNT","WDAY","ADSK","MRVL","AEP","ROP","CPRT",
+    "PAYX","CHTR","ROST","DASH","KDP","AZN","ODFL","IDXX","FAST","EA",
+    "KHC","FANG","EXC","VRSK","DDOG","GEHC","XEL","CCEP","TEAM","BKR",
+    "CTSH","TTD","ZS","ANSS","ON","CDW","GFS","BIIB","TTWO","MDB",
+    "CSGP","ARM","PLTR","APP","MSTR","AXON","PDD","DXCM","LULU","WBD",
+]
+
+# 내장 S&P 500 전체 목록 (Yahoo Finance 규격 BRK-B/BF-B 적용, Wikipedia 장애 시 자동 백업)
+SP500_FALLBACK = [
+    "MMM","AOS","ABT","ABBV","ACN","ADBE","AMD","AES","AFL","A",
+    "APD","ABNB","AKAM","ALB","ARE","ALGN","ALLE","LNT","ALL","GOOGL",
+    "GOOG","MO","AMZN","AMCR","AEE","AEP","AXP","AIG","AMT","AWK",
+    "AMP","AME","AMGN","APH","ADI","ANSS","AON","APA","APO","AAPL",
+    "AMAT","APTV","ACGL","ADM","ANET","AJG","AIZ","T","ATO","ADSK",
+    "ADP","AZO","AVB","AVY","AXON","BKR","BALL","BAC","BAX","BDX",
+    "BRK-B","BBY","TECH","BIIB","BLK","BX","BK","BA","BKNG","BWA",
+    "BSX","BMY","AVGO","BR","BRO","BF-B","BLDR","BG","BXP","CHRW",
+    "CDNS","CZR","CPT","CPB","COF","CAH","KMX","CCL","CARR","CAT",
+    "CBOE","CBRE","CDW","CE","COR","CNC","CNP","CF","CRL","SCHW",
+    "CHTR","CVX","CMG","CB","CHD","CI","CINF","CTAS","CSCO","C",
+    "CFG","CLX","CME","CMS","KO","CTSH","CL","CMCSA","CAG","COP",
+    "ED","STZ","CEG","COO","CPRT","GLW","CPAY","CTVA","CSGP","COST",
+    "CTRA","CRWD","CCI","CSX","CMI","CVS","DHR","DRI","DVA","DAY",
+    "DECK","DE","DELL","DAL","DVN","DXCM","FANG","DLR","DFS","DG",
+    "DLTR","D","DPZ","DASH","DOV","DOW","DHI","DTE","DUK","DD",
+    "EMN","ETN","EBAY","ECL","EIX","EW","EA","ELV","EMR","ENPH",
+    "ETR","EOG","EPAM","EQT","EFX","EQIX","EQR","ERIE","ESS","EL",
+    "EG","EVRG","ES","EXC","EXE","EXPE","EXPD","EXR","XOM","FFIV",
+    "FDS","FICO","FAST","FRT","FDX","FIS","FITB","FSLR","FE","FI",
+    "FMC","F","FTNT","FTV","FOXA","FOX","BEN","FCX","GRMN","IT",
+    "GE","GEHC","GEV","GEN","GNRC","GD","GIS","GM","GPC","GILD",
+    "GPN","GL","GDDY","GS","HAL","HIG","HAS","HCA","DOC","HSIC",
+    "HSY","HES","HPE","HLT","HOLX","HD","HON","HRL","HST","HWM",
+    "HPQ","HUBB","HUM","HBAN","HII","IBM","IEX","IDXX","ITW","INCY",
+    "IR","PODD","INTC","ICE","IFF","IP","IPG","INTU","ISRG","IVZ",
+    "INVH","IQV","IRM","JBHT","JBL","JKHY","J","JNJ","JCI","JPM",
+    "JNPR","K","KVUE","KDP","KEY","KEYS","KMB","KIM","KMI","KKR",
+    "KLAC","KHC","KR","LHX","LH","LRCX","LW","LVS","LDOS","LEN",
+    "LII","LLY","LIN","LYV","LKQ","LMT","L","LOW","LULU","LYB",
+    "MTB","MPC","MKTX","MAR","MMC","MLM","MAS","MA","MTCH","MKC",
+    "MCD","MCK","MDT","MRK","META","MET","MTD","MGM","MCHP","MU",
+    "MSFT","MAA","MRNA","MHK","MOH","TAP","MDLZ","MPWR","MNST","MCO",
+    "MS","MOS","MSI","MSCI","NDAQ","NTAP","NFLX","NEM","NWSA","NWS",
+    "NEE","NKE","NI","NDSN","NSC","NTRS","NOC","NCLH","NRG","NUE",
+    "NVDA","NVR","NXPI","ORLY","OXY","ODFL","OMC","ON","OKE","ORCL",
+    "OTIS","PCAR","PKG","PLTR","PANW","PARA","PH","PAYX","PAYC","PYPL",
+    "PNR","PEP","PFE","PCG","PM","PSX","PNW","PNC","POOL","PPG",
+    "PPL","PFG","PG","PGR","PLD","PRU","PEG","PTC","PSA","PHM",
+    "PWR","QCOM","DGX","RL","RJF","RTX","O","REG","REGN","RF",
+    "RSG","RMD","RVTY","ROK","ROL","ROP","ROST","RCL","SPGI","CRM",
+    "SBAC","SLB","STX","SRE","NOW","SHW","SPG","SWKS","SJM","SW",
+    "SNA","SOLV","SO","LUV","SWK","SBUX","STT","STLD","STE","SYK",
+    "SMCI","SYF","SNPS","SYY","TMUS","TROW","TTWO","TPR","TRGP","TGT",
+    "TEL","TDY","TFX","TER","TSLA","TXN","TPL","TXT","TMO","TJX",
+    "TKO","TSCO","TT","TDG","TRV","TRMB","TFC","TYL","TSN","USB",
+    "UBER","UDR","ULTA","UNP","UAL","UPS","URI","UNH","UHS","VLO",
+    "VTR","VLTO","VRSN","VRSK","VZ","VRTX","VTRS","VICI","V","VST",
+    "VMC","WRB","GWW","WAB","WBA","WMT","DIS","WBD","WM","WAT",
+    "WEC","WFC","WELL","WST","WDC","WY","WSM","WMB","WTW","WDAY",
+    "WYNN","XEL","XYL","YUM","ZBRA","ZBH","ZTS",
+]
+
+# 중소형 고성장 · 인기 모멘텀 추가 종목 (미국주 MAX 통합 모드용)
+GROWTH_MIDCAP_EXTRA = [
+    "COIN","HOOD","MSTR","RKLB","SOFI","IONQ","NET","HIMS","ASTS","OKLO",
+    "SMR","SOUN","TEM","ALAB","RDDT","DUOL","AFRM","TOST","NU","CAVA",
+    "ELF","DKNG","RBLX","SNOW","MDB","ZS","GTLB","TSM","ASML","SHOP",
+    "SPOT","SE","MELI","ARM","PDD","BABA","CVNA","TSSI","UPST","CHWY",
+    "CLS","VRT","MOD","FIX","EOSE","ACHR","JOBY","LUNR","NBIS","CRWV",
+]
+
+
+class _WikiTableSymbolParser(HTMLParser):
+    """외부 파서(lxml/bs4) 없이 Wikipedia 종목 테이블에서 티커만 추출하는 경량 파서"""
+    def __init__(self, target_table_id: str | None = None):
+        super().__init__()
+        self.target_table_id = target_table_id
+        self.in_table = False
+        self.table_depth = 0
+        self.in_tr = False
+        self.in_cell = False
+        self.is_header_row = False
+        self.current_row: list[str] = []
+        self.current_cell_parts: list[str] = []
+        self.rows: list[list[str]] = []
+        self.found_tables: list[list[list[str]]] = []
+
+    def handle_starttag(self, tag, attrs):
+        attr_dict = dict(attrs)
+        if tag == "table":
+            if not self.in_table:
+                cls = attr_dict.get("class", "")
+                tid = attr_dict.get("id", "")
+                if (self.target_table_id and tid == self.target_table_id) or (
+                    not self.target_table_id and "wikitable" in cls
+                ):
+                    self.in_table = True
+                    self.table_depth = 1
+                    self.rows = []
+            else:
+                self.table_depth += 1
+        elif self.in_table and self.table_depth == 1:
+            if tag == "tr":
+                self.in_tr = True
+                self.current_row = []
+            elif tag in ("td", "th") and self.in_tr:
+                self.in_cell = True
+                self.current_cell_parts = []
+
+    def handle_endtag(self, tag):
+        if tag == "table" and self.in_table:
+            self.table_depth -= 1
+            if self.table_depth == 0:
+                self.in_table = False
+                if self.rows:
+                    self.found_tables.append(self.rows)
+        elif self.in_table and self.table_depth == 1:
+            if tag in ("td", "th") and self.in_cell:
+                self.in_cell = False
+                cell_text = "".join(self.current_cell_parts).strip()
+                self.current_row.append(cell_text)
+            elif tag == "tr" and self.in_tr:
+                self.in_tr = False
+                if self.current_row:
+                    self.rows.append(self.current_row)
+
+    def handle_data(self, data):
+        if self.in_cell:
+            self.current_cell_parts.append(data)
+
+
+def _fetch_wiki_symbols(url: str, table_id: str | None, header_hints: tuple[str, ...], min_count: int) -> list[str] | None:
+    try:
+        resp = requests.get(url, headers=YAHOO_HEADERS, timeout=5)
+        if resp.status_code != 200:
+            return None
+        parser = _WikiTableSymbolParser(target_table_id=table_id)
+        parser.feed(resp.text)
+        for rows in parser.found_tables:
+            if len(rows) < min_count:
+                continue
+            headers = [h.lower() for h in rows[0]]
+            col_idx = None
+            for idx, h in enumerate(headers):
+                if any(hint in h for hint in header_hints):
+                    col_idx = idx
+                    break
+            if col_idx is None:
+                continue
+            symbols = []
+            for row in rows[1:]:
+                if col_idx >= len(row):
+                    continue
+                raw_sym = row[col_idx].strip().upper().replace(".", "-")
+                raw_sym = re.sub(r"[^A-Z0-9-]", "", raw_sym)
+                if raw_sym and 1 <= len(raw_sym) <= 6 and raw_sym not in symbols:
+                    symbols.append(raw_sym)
+            if len(symbols) >= min_count:
+                return symbols
+    except Exception:
+        pass
+    return None
+
+
+def get_sp500_tickers() -> list[str]:
+    """S&P 500 전체 종목 리스트 (Wikipedia 7일 캐시 + 내장 500종목 즉시 백업)"""
+    now = time.time()
+    cached = _WIKI_UNI_CACHE.get("sp500")
+    if cached and (now - cached[0]) < 604800:
+        return list(cached[1])
+    live = _fetch_wiki_symbols(
+        "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies",
+        table_id="constituents",
+        header_hints=("symbol", "ticker"),
+        min_count=450,
+    )
+    result = live if live else list(dict.fromkeys(SP500_FALLBACK))
+    _WIKI_UNI_CACHE["sp500"] = (now, result)
+    return list(result)
+
+
+def get_nasdaq100_tickers() -> list[str]:
+    """나스닥 100 전체 종목 리스트 (Wikipedia 7일 캐시 + 내장 100종목 즉시 백업)"""
+    now = time.time()
+    cached = _WIKI_UNI_CACHE.get("nasdaq100")
+    if cached and (now - cached[0]) < 604800:
+        return list(cached[1])
+    live = _fetch_wiki_symbols(
+        "https://en.wikipedia.org/wiki/Nasdaq-100",
+        table_id="constituents",
+        header_hints=("ticker", "symbol"),
+        min_count=90,
+    )
+    result = live if live else list(dict.fromkeys(NASDAQ100_FALLBACK))
+    _WIKI_UNI_CACHE["nasdaq100"] = (now, result)
+    return list(result)
+
+
+def get_us_max_tickers() -> list[str]:
+    """S&P 500 + 나스닥 100 + 인기 중소형 성장주 통합 MAX (~550종목)"""
+    merged = []
+    for sym in get_sp500_tickers() + get_nasdaq100_tickers() + GROWTH_MIDCAP_EXTRA:
+        if sym not in merged:
+            merged.append(sym)
+    return merged
 
 
 def safe_float(val, default: float = 0.0) -> float:
@@ -129,8 +365,102 @@ def discover_market_tickers(mode: str = "most_actives", count: int = 12) -> list
     return fallback[:count]
 
 
-def fetch_market_regime() -> dict:
-    """[조건 1] 시장 레짐 데이터(VIX, 미국 10년물 국채금리, SPY 20일 수익률) 조회"""
+def get_all_theme_tickers() -> list[str]:
+    """4개 핵심 테마(빅테크·AI반도체·모멘텀·금융/에너지/방산) 중복 제거 전체 목록 (~44종목)"""
+    merged = []
+    for preset in PRESET_UNIVERSES.values():
+        for t in preset["tickers"]:
+            if t not in merged:
+                merged.append(t)
+    return merged
+
+
+def discover_market_hot_all(max_count: int = 24) -> list[str]:
+    """오늘 미국 시장 거래량 폭발 + 당일 급등 상위 종목을 합쳐 최대 24종목 자동 발굴"""
+    actives = discover_market_tickers(mode="most_actives", count=15)
+    gainers = discover_market_tickers(mode="day_gainers", count=15)
+    merged = []
+    for sym in actives + gainers:
+        if sym not in merged:
+            merged.append(sym)
+        if len(merged) >= max_count:
+            break
+    return merged
+
+
+def resolve_universe(mode: str = "custom", custom_tickers: list[str] | None = None) -> list[str]:
+    """선택된 모드에 따라 스캔할 종목 리스트 결정"""
+    if mode == "sp500":
+        return get_sp500_tickers()
+    if mode == "nasdaq100":
+        return get_nasdaq100_tickers()
+    if mode == "us_max":
+        return get_us_max_tickers()
+    if mode == "all_themes":
+        return get_all_theme_tickers()
+    if mode == "market_all":
+        return discover_market_hot_all(max_count=24)
+    if mode in ("most_actives", "day_gainers"):
+        return discover_market_tickers(mode=mode, count=12)
+    if mode in PRESET_UNIVERSES:
+        return list(PRESET_UNIVERSES[mode]["tickers"])
+
+    cleaned = []
+    for t in (custom_tickers or []):
+        s = t.strip().upper()
+        if s and s not in cleaned:
+            cleaned.append(s)
+    return cleaned[:40]
+
+
+def fetch_sector_heatmap(spy_ret_20d: float = 0.0) -> list[dict]:
+    """11대 미국 핵심 섹터 ETF의 1일·20일 수익률 및 SPY 대비 초과강도 조회 (15분 캐시)"""
+    global _HEATMAP_CACHE
+    now = time.time()
+    if _HEATMAP_CACHE and (now - _HEATMAP_CACHE[0]) < 900:
+        return _HEATMAP_CACHE[1]
+
+    symbols = [s for s, _ in SECTOR_HEATMAP_LIST]
+    items = []
+    try:
+        raw = yf.download(symbols, period="2mo", interval="1d", progress=False, auto_adjust=True)
+        if raw is not None and not raw.empty:
+            close_df = raw["Close"] if isinstance(raw.columns, pd.MultiIndex) else pd.DataFrame({symbols[0]: raw["Close"]})
+            for sym, ko_name in SECTOR_HEATMAP_LIST:
+                if sym not in close_df.columns:
+                    continue
+                s = close_df[sym].dropna()
+                if len(s) >= 21:
+                    c_now = safe_float(s.iloc[-1])
+                    c_prev = safe_float(s.iloc[-2], c_now)
+                    c_20 = safe_float(s.iloc[-21], c_now)
+                    ret_1d = round(((c_now / c_prev) - 1) * 100, 2) if c_prev > 0 else 0.0
+                    ret_20d = round(((c_now / c_20) - 1) * 100, 2) if c_20 > 0 else 0.0
+                    alpha_20d = round(ret_20d - spy_ret_20d, 2)
+                    _ETF_RET_CACHE[sym] = (now, ret_20d)
+                    items.append({
+                        "etf": sym,
+                        "name": ko_name,
+                        "ret_1d": ret_1d,
+                        "ret_20d": ret_20d,
+                        "alpha_20d": alpha_20d,
+                    })
+    except Exception:
+        pass
+
+    items.sort(key=lambda x: x["ret_20d"], reverse=True)
+    if items:
+        _HEATMAP_CACHE = (now, items)
+    return items
+
+
+def fetch_market_regime(force_refresh: bool = False) -> dict:
+    """[조건 1] 시장 레짐 데이터(VIX, 미국 10년물 국채금리, SPY 20일 수익률) 조회 (3분 캐시)"""
+    global _REGIME_CACHE
+    now = time.time()
+    if not force_refresh and _REGIME_CACHE and (now - _REGIME_CACHE[0]) < 180:
+        return dict(_REGIME_CACHE[1])
+
     regime = {
         "vix": 20.0,
         "us10y": 4.2,
@@ -180,6 +510,7 @@ def fetch_market_regime() -> dict:
         score += 2
 
     regime["regime_base_score"] = score
+    _REGIME_CACHE = (time.time(), dict(regime))
     return regime
 
 
@@ -1073,6 +1404,331 @@ def analyze_single_stock(
         }
     except Exception:
         return None
+
+
+def get_universe_snapshot(mode: str = "custom", custom_tickers: list[str] | None = None) -> dict:
+    """배치 스캔 시작 전 시장 레짐 + 11대 섹터 자금 흐름 히트맵 + 대상 종목 리스트를 빠르게 반환"""
+    regime = fetch_market_regime()
+    heatmap = fetch_sector_heatmap(regime["spy_ret_20d"])
+    tickers = resolve_universe(mode=mode, custom_tickers=custom_tickers)
+    is_funnel = mode in ("sp500", "nasdaq100", "us_max")
+    return {
+        "updated_at": now_kst_str(),
+        "mode": mode,
+        "is_funnel": is_funnel,
+        "tickers": tickers,
+        "total_count": len(tickers),
+        "regime": regime,
+        "sector_heatmap": heatmap,
+    }
+
+
+def _extract_ticker_df_from_download(raw: pd.DataFrame, symbol: str, batch_size: int) -> pd.DataFrame | None:
+    """yfinance.download 결과(단일/멀티인덱스, group_by 양방향)에서 특정 종목 OHLCV 안전 추출"""
+    if raw is None or raw.empty:
+        return None
+    try:
+        if not isinstance(raw.columns, pd.MultiIndex):
+            return raw if batch_size == 1 else None
+        lvl0 = raw.columns.get_level_values(0)
+        lvl1 = raw.columns.get_level_values(1)
+        if symbol in lvl0:
+            return raw[symbol]
+        if symbol in lvl1:
+            return raw.xs(symbol, level=1, axis=1)
+    except Exception:
+        pass
+    return None
+
+
+def _score_fast_single(symbol: str, df_sub: pd.DataFrame, spy_ret_20d: float) -> dict | None:
+    """1단계 고속 전수 필터용 단일 종목 경량 지표 및 3종 선별 점수 계산"""
+    if df_sub is None or df_sub.empty:
+        return None
+    try:
+        needed = ["High", "Low", "Close", "Volume"]
+        if any(c not in df_sub.columns for c in needed):
+            return None
+        df = df_sub[needed].dropna(subset=["Close"])
+        if len(df) < 30:
+            return None
+
+        close_s = df["Close"]
+        high_s = df["High"].fillna(close_s)
+        low_s = df["Low"].fillna(close_s)
+        vol_s = df["Volume"].fillna(0)
+
+        price = safe_float(close_s.iloc[-1])
+        if price < 3.0:
+            return None
+
+        prev_close = safe_float(close_s.iloc[-2], price)
+        change_pct = round(((price / prev_close) - 1) * 100, 2) if prev_close > 0 else 0.0
+
+        ma20 = safe_float(close_s.rolling(20).mean().iloc[-1], price)
+        std20 = safe_float(close_s.rolling(20).std().iloc[-1], 0.0)
+        ma50 = safe_float(close_s.rolling(50).mean().iloc[-1], 0.0) if len(close_s) >= 50 else 0.0
+        ma200 = safe_float(close_s.rolling(200).mean().iloc[-1], 0.0) if len(close_s) >= 200 else 0.0
+
+        above_200 = bool(ma200 > 0 and price > ma200)
+        ma_aligned = bool(ma50 > 0 and ma200 > 0 and price > ma50 > ma200)
+
+        avg_vol_20 = safe_float(vol_s.iloc[-21:-1].mean(), 1.0)
+        curr_vol = safe_float(vol_s.iloc[-1], 0.0)
+        rvol = round(curr_vol / avg_vol_20, 2) if avg_vol_20 > 0 else 0.0
+        rvol_surge = rvol >= 1.5
+
+        ret_20d = round(((price / safe_float(close_s.iloc[-21], price)) - 1) * 100, 2)
+        rs_alpha = round(ret_20d - spy_ret_20d, 2)
+        z_score = round((price - ma20) / std20, 2) if std20 > 0 else 0.0
+
+        sq_poc = detect_ttm_squeeze_and_poc(df, price)
+        poc_price = sq_poc["poc_price"]
+        above_poc = sq_poc["above_poc"]
+        squeeze_state = sq_poc["squeeze_state"]
+        squeeze_active = squeeze_state in ("FIRED_UP", "SQUEEZE_ON")
+
+        high_52w = safe_float(high_s.tail(252).max(), price)
+        pct_from_52w = round(((price / high_52w) - 1) * 100, 1) if high_52w > 0 else 0.0
+
+        # 눌림목 근접 판별: 현재가가 20일선 또는 60일 매물대(POC) 바로 위 0~3.5% 이내에 위치
+        dist_ma20 = ((price / ma20) - 1) * 100 if ma20 > 0 else 99.0
+        dist_poc = ((price / poc_price) - 1) * 100 if poc_price > 0 else 99.0
+        near_pullback = (-1.0 <= dist_ma20 <= 3.5) or (-1.0 <= dist_poc <= 3.5)
+
+        # (1) 종합 강세 선별 점수 (0~100)
+        s_bal = 0
+        if ma_aligned:
+            s_bal += 25
+        elif above_200:
+            s_bal += 12
+        if rs_alpha >= 3.0:
+            s_bal += 15
+        elif rs_alpha > 0:
+            s_bal += 8
+        if rvol >= 1.8:
+            s_bal += 15
+        elif rvol >= 1.3:
+            s_bal += 8
+        if above_poc:
+            s_bal += 15
+        if squeeze_state == "FIRED_UP":
+            s_bal += 15
+        elif squeeze_state == "SQUEEZE_ON":
+            s_bal += 8
+        if pct_from_52w >= -15.0:
+            s_bal += 10
+        elif pct_from_52w >= -25.0:
+            s_bal += 5
+        if 0.0 <= z_score <= 2.2:
+            s_bal += 5
+
+        # (2) 눌림목 후보 선별 점수 (0~100)
+        s_pb = 0
+        if ma_aligned:
+            s_pb += 26
+        elif above_200:
+            s_pb += 12
+        if near_pullback:
+            s_pb += 28
+        if above_poc:
+            s_pb += 16
+        if -0.5 <= z_score <= 1.2:
+            s_pb += 14
+        if rs_alpha > 0:
+            s_pb += 10
+        if pct_from_52w >= -18.0:
+            s_pb += 6
+
+        # (3) 스퀴즈·거래량 폭발 선별 점수 (0~100)
+        s_brk = 0
+        if squeeze_state == "FIRED_UP":
+            s_brk += 28
+        elif squeeze_state == "SQUEEZE_ON":
+            s_brk += 16
+        if rvol >= 2.0:
+            s_brk += 24
+        elif rvol >= 1.5:
+            s_brk += 16
+        elif rvol >= 1.2:
+            s_brk += 8
+        if rs_alpha >= 3.0:
+            s_brk += 16
+        elif rs_alpha > 0:
+            s_brk += 8
+        if pct_from_52w >= -15.0:
+            s_brk += 14
+        if ma_aligned:
+            s_brk += 12
+        if above_poc:
+            s_brk += 6
+
+        return {
+            "ticker": symbol,
+            "price": round(price, 2),
+            "change_pct": change_pct,
+            "rvol": rvol,
+            "rs_alpha": rs_alpha,
+            "pct_from_52w": pct_from_52w,
+            "above_200": above_200,
+            "ma_aligned": ma_aligned,
+            "above_poc": above_poc,
+            "squeeze_active": squeeze_active,
+            "squeeze_state": squeeze_state,
+            "rvol_surge": rvol_surge,
+            "near_pullback": near_pullback,
+            "scores": {
+                "balanced": s_bal,
+                "pullback": s_pb,
+                "breakout": s_brk,
+            },
+        }
+    except Exception:
+        return None
+
+
+def run_prescan_batch(tickers: list[str], focus: str = "balanced") -> dict:
+    """1단계 고속 전수 필터 배치 (최대 60종목 일괄 다운로드 → 10분 캐시 + 즉시 메모리 해제)"""
+    cleaned = []
+    for t in tickers:
+        s = t.strip().upper().replace(".", "-")
+        if s and s not in cleaned:
+            cleaned.append(s)
+    cleaned = cleaned[:60]
+
+    regime = fetch_market_regime()
+    spy_ret_20d = regime["spy_ret_20d"]
+    focus_key = focus if focus in ("balanced", "pullback", "breakout") else "balanced"
+
+    now = time.time()
+    cached_items = []
+    to_fetch = []
+
+    for sym in cleaned:
+        hit = _FAST_CACHE.get(sym)
+        if hit and (now - hit[0]) < 600:
+            cached_items.append(hit[1])
+        else:
+            to_fetch.append(sym)
+
+    fresh_items = []
+    if to_fetch:
+        raw = None
+        try:
+            raw = yf.download(
+                to_fetch,
+                period="1y",
+                interval="1d",
+                group_by="ticker",
+                progress=False,
+                auto_adjust=True,
+                threads=True,
+            )
+            for sym in to_fetch:
+                sub = _extract_ticker_df_from_download(raw, sym, len(to_fetch))
+                scored = _score_fast_single(sym, sub, spy_ret_20d)
+                if scored:
+                    _FAST_CACHE[sym] = (time.time(), scored)
+                    fresh_items.append(scored)
+        except Exception:
+            pass
+        finally:
+            if raw is not None:
+                del raw
+            gc.collect()
+
+        # Render 512MB RAM 보호를 위해 캐시 크기 상한 유지
+        if len(_FAST_CACHE) > 850:
+            cutoff = time.time() - 600
+            for k in list(_FAST_CACHE.keys()):
+                if _FAST_CACHE[k][0] < cutoff:
+                    _FAST_CACHE.pop(k, None)
+
+    out = []
+    for item in cached_items + fresh_items:
+        out.append({
+            **item,
+            "fast_score": item["scores"].get(focus_key, item["scores"]["balanced"]),
+        })
+
+    return {
+        "updated_at": now_kst_str(),
+        "focus": focus_key,
+        "count": len(out),
+        "items": out,
+    }
+
+
+def run_scan_batch(
+    tickers: list[str],
+    equity: float = 50000.0,
+    risk_pct: float = 1.0,
+    held_tickers: list[str] | None = None,
+    include_sec: bool = True,
+) -> dict:
+    """소규모 배치(최대 10종목) 분석 — 2분 캐시로 무료 서버 타임아웃 및 Yahoo 429 차단 방지"""
+    cleaned = []
+    for t in tickers:
+        s = t.strip().upper()
+        if s and s not in cleaned:
+            cleaned.append(s)
+    cleaned = cleaned[:10]
+
+    regime = fetch_market_regime()
+    held_clean = sorted({h.strip().upper() for h in (held_tickers or []) if h.strip()})
+    held_key = ",".join(held_clean)
+
+    now = time.time()
+    cached_results = []
+    to_fetch = []
+
+    for sym in cleaned:
+        ckey = (sym, round(equity, 2), round(risk_pct, 2), held_key, bool(include_sec))
+        hit = _STOCK_CACHE.get(ckey)
+        if hit and (now - hit[0]) < 120:
+            cached_results.append(hit[1])
+        else:
+            to_fetch.append((sym, ckey))
+
+    fresh_results = []
+    if to_fetch:
+        held_returns_df = fetch_held_returns_df(held_clean)
+        if include_sec:
+            _load_sec_cik_map()
+
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            futures = [
+                (ckey, executor.submit(
+                    analyze_single_stock,
+                    sym,
+                    regime,
+                    equity,
+                    risk_pct,
+                    held_returns_df,
+                    include_sec,
+                ))
+                for sym, ckey in to_fetch
+            ]
+            for ckey, f in futures:
+                res = f.result()
+                if res:
+                    _STOCK_CACHE[ckey] = (time.time(), res)
+                    fresh_results.append(res)
+
+        # 캐시 크기 상한 관리 (메모리 절약)
+        if len(_STOCK_CACHE) > 200:
+            cutoff_ts = time.time() - 180
+            for k in list(_STOCK_CACHE.keys()):
+                if _STOCK_CACHE[k][0] < cutoff_ts:
+                    _STOCK_CACHE.pop(k, None)
+
+    combined = cached_results + fresh_results
+    combined.sort(key=lambda x: (not x["is_blackout"], x["total_score"]), reverse=True)
+    return {
+        "updated_at": now_kst_str(),
+        "regime": regime,
+        "results": combined,
+    }
 
 
 def run_scanner(

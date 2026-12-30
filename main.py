@@ -4,11 +4,18 @@ from pathlib import Path
 from fastapi import FastAPI, Query
 from fastapi.responses import FileResponse
 import uvicorn
-from engine import run_scanner, fetch_chart_data, fetch_latest_prices
+from engine import (
+    run_scanner,
+    get_universe_snapshot,
+    run_prescan_batch,
+    run_scan_batch,
+    fetch_chart_data,
+    fetch_latest_prices,
+)
 
 BASE_DIR = Path(__file__).resolve().parent
 
-app = FastAPI(title="US Institutional Signal Terminal Ultimate")
+app = FastAPI(title="US Institutional Signal Terminal v6 MAX")
 
 DEFAULT_WATCHLIST = [
     "NVDA", "AAPL", "MSFT", "META", "AMZN",
@@ -19,6 +26,47 @@ DEFAULT_WATCHLIST = [
 @app.get("/")
 def serve_dashboard():
     return FileResponse(BASE_DIR / "index.html")
+
+
+@app.get("/api/universe")
+async def api_universe(
+    mode: str = Query(default="custom"),
+    tickers: str = Query(default=""),
+):
+    ticker_list = [t.strip().upper() for t in tickers.split(",") if t.strip()]
+    data = await asyncio.to_thread(get_universe_snapshot, mode, ticker_list)
+    return data
+
+
+@app.get("/api/prescan_batch")
+async def api_prescan_batch(
+    tickers: str = Query(default=""),
+    focus: str = Query(default="balanced"),
+):
+    ticker_list = [t.strip().upper() for t in tickers.split(",") if t.strip()]
+    data = await asyncio.to_thread(run_prescan_batch, ticker_list, focus)
+    return data
+
+
+@app.get("/api/scan_batch")
+async def api_scan_batch(
+    tickers: str = Query(default=""),
+    held: str = Query(default=""),
+    equity: float = Query(default=50000.0, ge=100.0),
+    risk_pct: float = Query(default=1.0, ge=0.1, le=10.0),
+    include_sec: bool = Query(default=True),
+):
+    ticker_list = [t.strip().upper() for t in tickers.split(",") if t.strip()]
+    held_list = [t.strip().upper() for t in held.split(",") if t.strip()]
+    data = await asyncio.to_thread(
+        run_scan_batch,
+        ticker_list,
+        equity,
+        risk_pct,
+        held_list,
+        include_sec,
+    )
+    return data
 
 
 @app.get("/api/scan")
