@@ -15,7 +15,7 @@ from engine import (
 
 BASE_DIR = Path(__file__).resolve().parent
 
-app = FastAPI(title="US Institutional Signal Terminal v8 MAX")
+app = FastAPI(title="US Institutional Signal Terminal v9 MAX")
 
 DEFAULT_WATCHLIST = [
     "NVDA", "AAPL", "MSFT", "META", "AMZN",
@@ -102,7 +102,7 @@ async def api_prices(tickers: str = Query(default="")):
 @app.get("/api/chart/{ticker}")
 async def api_chart(
     ticker: str,
-    interval: str = Query(default="5m", pattern="^(5m|15m|1h|1d|1mo)$"),
+    interval: str = Query(default="5m", pattern="^(5m|15m|1h|1d|1wk|1mo)$"),
 ):
     data = await asyncio.to_thread(fetch_chart_data, ticker, interval)
     return data

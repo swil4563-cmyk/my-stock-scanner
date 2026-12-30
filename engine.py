@@ -31,6 +31,7 @@ TIMEFRAME_CONFIG = {
     "15m": {"period": "1mo", "interval": "15m", "overlay": "VWAP",   "color": "#38bdf8", "is_daily": False},
     "1h":  {"period": "3mo", "interval": "60m", "overlay": "SMA 20", "color": "#f59e0b", "is_daily": False},
     "1d":  {"period": "2y",  "interval": "1d",  "overlay": "SMA 20", "color": "#f59e0b", "is_daily": True},
+    "1wk": {"period": "5y",  "interval": "1wk", "overlay": "SMA 20", "color": "#f59e0b", "is_daily": True},
     "1mo": {"period": "max", "interval": "1mo", "overlay": "SMA 20", "color": "#f59e0b", "is_daily": True},
 }
 
@@ -1860,7 +1861,7 @@ def fetch_chart_data(symbol: str, interval: str = "5m") -> dict:
     else:
         df["overlay_val"] = df["Close"].rolling(20).mean()
 
-    include_long_mas = interval in ("1d", "1mo")
+    include_long_mas = interval in ("1d", "1wk", "1mo")
     if include_long_mas:
         df["sma50"] = df["Close"].rolling(50).mean()
         df["sma200"] = df["Close"].rolling(200).mean()
